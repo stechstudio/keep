@@ -145,3 +145,11 @@ it('finds the right lines in an awkward file, or refuses', function (string $exi
 it('adds a line break before new lines when the file lacks one', function () {
     expect(EnvFile::merge('A=1', ['B' => '2'])['content'])->toBe("A=1\nB=2\n");
 });
+
+it('refuses a change that an open quote in the file would swallow', function () {
+    // Alone, the last line is a value. With a line after it, it would start one that never ends.
+    $file = "OLD=1\nODD==\"#";
+
+    expect(EnvFile::parse($file))->toHaveKey('ODD')
+        ->and(fn () => EnvFile::merge($file, ['NEW' => 'hunter2']))->toThrow(UnwritableValue::class, 'NEW');
+});
