@@ -81,6 +81,31 @@ it('keeps a connection that spoke up while another answer took long', function (
         ->and($slow->read($waiting))->toEndWith('/next');
 });
 
+it('still sends an answer that had to wait for a slow one', function () {
+    [$quick, $slow] = [$this->visitor->open(), $this->visitor->open()];
+    $visitor = new Visitor($this->server, function (Request $request) {
+        usleep($request->path === '/slow' ? 400_000 : 0);
+
+        return new Response(200, $request->path, 'text/plain');
+    });
+    fwrite($quick, "GET /quick HTTP/1.1\r\nHost: here\r\n\r\n");
+    fwrite($slow, "GET /slow HTTP/1.1\r\nHost: here\r\n\r\n");
+
+    expect($visitor->read($quick))->toEndWith('/quick')
+        ->and($visitor->read($slow))->toEndWith('/slow');
+});
+
+it('takes only so many connections at once, and gets to the rest later', function () {
+    $silent = array_map(fn () => $this->visitor->open(), range(1, 40));
+    $last = $this->visitor->open();
+    $this->visitor->write($last, "GET / HTTP/1.1\r\nHost: here\r\n\r\n");
+
+    expect($this->server->connections())->toBe(32)
+        ->and($this->visitor->read($last))->toContain('200 OK');
+
+    array_map(fclose(...), $silent);
+});
+
 it('sends an answer too big to send at once', function () {
     $big = str_repeat('0123456789', 400_000);
     $visitor = new Visitor($this->server, fn () => new Response(200, $big, 'text/plain'));

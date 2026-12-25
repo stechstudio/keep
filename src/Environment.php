@@ -259,7 +259,11 @@ final class Environment
 
     private function notHere(string $key): KeyNotFound
     {
-        $from = $this->parent?->names()[$key] ?? null;
+        try {
+            $from = $this->parent?->names()[$key] ?? null;
+        } catch (Locked|LoginExpired) {
+            $from = null;
+        }
 
         return new KeyNotFound($from === null
             ? "[{$key}] has no value in [{$this->name()}]."

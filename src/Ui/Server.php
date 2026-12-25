@@ -15,6 +15,9 @@ use STS\Keep\Exceptions\CommandFailed;
  */
 final class Server
 {
+    /** The rest wait their turn. Without a limit, another program here could use up every file Keep may open. */
+    private const MAX_CONNECTIONS = 32;
+
     /** @var array<int, Connection> */
     private array $connections = [];
 
@@ -49,7 +52,8 @@ final class Server
      */
     public function serve(Closure $handle, float $wait = 1): void
     {
-        $read = [-1 => $this->socket] + array_map(fn (Connection $connection) => $connection->stream, $this->connections);
+        $door = count($this->connections) < self::MAX_CONNECTIONS ? [-1 => $this->socket] : [];
+        $read = $door + array_map(fn (Connection $connection) => $connection->stream, $this->connections);
         $write = array_map(
             fn (Connection $connection) => $connection->stream,
             array_filter($this->connections, fn (Connection $connection) => $connection->wantsToWrite()),
@@ -62,10 +66,9 @@ final class Server
         }
 
         // Judge this before answering anyone, because an answer can wait minutes for a password manager.
-        $idle = array_filter($this->connections, fn (Connection $connection, int $id) => ! isset($read[$id]) && $connection->idleSince($this->idle), ARRAY_FILTER_USE_BOTH);
+        $idle = array_filter($this->connections, fn (Connection $connection, int $id) => ! isset($read[$id]) && ! isset($write[$id]) && $connection->idleSince($this->idle), ARRAY_FILTER_USE_BOTH);
 
         foreach (array_keys($idle) as $id) {
-            unset($write[$id]);
             $this->drop($id);
         }
 

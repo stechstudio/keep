@@ -8,6 +8,8 @@ use Closure;
 use STS\Keep\Environment;
 use STS\Keep\EnvironmentDefinition;
 use STS\Keep\Exceptions\KeyNotFound;
+use STS\Keep\Exceptions\Locked;
+use STS\Keep\Exceptions\LoginExpired;
 use STS\Keep\Keep;
 use STS\Keep\KeyRule;
 use STS\Keep\KeyState;
@@ -17,6 +19,9 @@ use STS\Keep\Stores\Version;
 /** What the page can ask for. Only reveal() returns a value. */
 final readonly class Actions
 {
+    /** The ones that change something. */
+    public const CHANGES = ['set', 'delete', 'restore', 'rule', 'forget'];
+
     /**
      * @param  string  $secret  signs the marks that show whether a value has changed
      * @param  Closure(string): void  $log  tells the person at the terminal what changed
@@ -77,7 +82,7 @@ final readonly class Actions
         $history = $this->history($environment, $fields->text('key'));
 
         return [
-            'was' => $this->mark($history),
+            'was' => $this->mark($environment, $fields->text('key'), $history),
             'held' => $this->held($history),
             'delete_warning' => $environment->deleteWarning(),
             'versions' => array_map(fn (Version $version) => [
@@ -171,6 +176,11 @@ final readonly class Actions
     private function rule(Fields $fields): array
     {
         $key = $fields->text('key');
+        $was = $fields->group('was');
+
+        if (($this->keep->project()->keys()[$key] ?? null) != ($was === null ? null : $this->ruleFrom($key, $was))) {
+            throw new Refused(409, "Someone changed the settings of [{$key}] while you had them open. Nothing was saved.", 'changed');
+        }
 
         $this->keep->project()->changeKey($this->ruleFrom($key, $fields));
         ($this->log)("Changed [{$key}] in keep.json.");
@@ -216,7 +226,7 @@ final readonly class Actions
     /** Stops a save that would silently replace someone else's. */
     private function ensureUnchanged(Environment $environment, string $key, Fields $fields): void
     {
-        if (! hash_equals($this->mark($this->history($environment, $key)), $fields->text('was'))) {
+        if (! hash_equals($this->mark($environment, $key, $this->history($environment, $key)), $fields->text('was'))) {
             throw new Refused(409, "Someone changed [{$key}] in [{$environment->name()}] while you had it open. Nothing was saved.", 'changed');
         }
     }
@@ -244,12 +254,25 @@ final readonly class Actions
     }
 
     /**
-     * Tells one value from another without showing either.
+     * Tells one value from another without showing either, or which places have the same one. An
+     * environment without a value of its own gets the mark of the one it uses.
      *
      * @param  list<Version>  $history
      */
-    private function mark(array $history): string
+    private function mark(Environment $environment, string $key, array $history): string
     {
-        return $this->held($history) ? hash_hmac('sha256', $history[0]->value ?? $history[0]->id, $this->secret) : 'none';
+        if ($this->held($history)) {
+            $value = $history[0]->value ?? $history[0]->id;
+
+            return hash_hmac('sha256', implode("\0", [$environment->name(), $key, $value]), $this->secret);
+        }
+
+        $parent = $environment->parent;
+
+        try {
+            return $parent === null ? 'none' : $this->mark($parent, $key, $this->history($parent, $key));
+        } catch (Locked|LoginExpired) {
+            return 'none';
+        }
     }
 }

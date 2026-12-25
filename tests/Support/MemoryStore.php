@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace STS\Keep\Tests\Support;
 
+use Closure;
 use DateTimeImmutable;
 use STS\Keep\Exceptions\KeepException;
 use STS\Keep\Exceptions\KeyNotFound;
@@ -21,6 +22,9 @@ final class MemoryStore implements Store
     public bool $locked = false;
 
     public ?KeepException $failure = null;
+
+    /** @var Closure(): void|null runs whenever someone looks at a history */
+    public ?Closure $onHistory = null;
 
     /** How many more values it takes before it breaks. */
     public ?int $failAfter = null;
@@ -68,6 +72,10 @@ final class MemoryStore implements Store
     public function history(string $key): array
     {
         $this->open();
+
+        if ($this->onHistory !== null) {
+            ($this->onHistory)();
+        }
 
         return $this->versions[$key] ?? throw new KeyNotFound("There is no value for [{$key}].");
     }

@@ -7,6 +7,8 @@ namespace STS\Keep\Ui;
 use Closure;
 use STS\Keep\Exceptions\KeepException;
 use STS\Keep\Keep;
+use STS\Keep\Lock;
+use STS\Keep\Project;
 use Throwable;
 
 /** Decides who gets an answer. The page itself is open, because it holds no secrets. */
@@ -21,6 +23,9 @@ final readonly class Site
         '/icon.svg' => ['icon.svg', 'image/svg+xml'],
     ];
 
+    /** The one this page was opened for. */
+    private Project $project;
+
     /** Signs the marks. The page never gets it, or it could use a mark to test guesses at a value. */
     private string $secret;
 
@@ -34,6 +39,7 @@ final readonly class Site
         private string $address,
         private Closure $log,
     ) {
+        $this->project = $keep->project();
         $this->secret = random_bytes(32);
     }
 
@@ -48,6 +54,10 @@ final readonly class Site
             return $this->act($request);
         }
 
+        if ($request->path === '/hello') {
+            return $this->greet($request->header('X-Keep-Nonce'));
+        }
+
         [$file, $type] = self::FILES[$request->path] ?? [null, ''];
 
         return match (true) {
@@ -57,15 +67,28 @@ final readonly class Site
         };
     }
 
+    /**
+     * Proves to the page that this is the Keep it was opened for. After Keep stops, another program can
+     * get the same port, and the page must not send it a value.
+     */
+    private function greet(string $nonce): Response
+    {
+        return preg_match('/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/D', $nonce) === 1
+            ? Response::text(200, hash_hmac('sha256', "keep-ui:{$nonce}", $this->token))
+            : Response::text(400, 'Send a UUID as X-Keep-Nonce.');
+    }
+
     private function act(Request $request): Response
     {
         try {
             $this->ensureAllowed($request);
 
-            // Read keep.json again each time, but keep the stores so nobody has to unlock a login twice.
-            $keep = new Keep($this->keep->directory, $this->keep->stores, $this->keep->cloud);
+            $action = substr($request->path, 5);
+            $fields = Fields::fromJson($request->body);
+            $run = fn () => $this->actions()->run($action, $fields);
 
-            return Response::json(200, (new Actions($keep, $this->secret, $this->log))->run(substr($request->path, 5), Fields::fromJson($request->body)));
+            // Nobody else may save between checking that nothing changed and changing it.
+            return Response::json(200, in_array($action, Actions::CHANGES, true) ? Lock::on($this->project->directory, $run) : $run());
         } catch (Refused $e) {
             return Response::json($e->status, ['message' => $e->getMessage(), 'reason' => $e->reason]);
         } catch (KeepException $e) {
@@ -76,6 +99,19 @@ final readonly class Site
 
             return Response::json(500, ['message' => 'Something went wrong inside Keep. Look in the terminal for where.', 'reason' => null]);
         }
+    }
+
+    /** Reads keep.json again each time, but keeps the stores so nobody has to unlock a login twice. */
+    private function actions(): Actions
+    {
+        $keep = new Keep($this->project->directory, $this->keep->stores, $this->keep->cloud);
+        $now = $keep->project();
+
+        if ([$now->directory, $now->app, $now->store] !== [$this->project->directory, $this->project->app, $this->project->store]) {
+            throw new Refused(409, 'keep.json is for another project now. Stop keep ui and start it again.');
+        }
+
+        return new Actions($keep, $this->secret, $this->log);
     }
 
     private function ensureAllowed(Request $request): void
