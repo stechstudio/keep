@@ -1,6 +1,9 @@
 import {defineConfig} from 'vitepress'
 
 export default defineConfig({
+    // Internal design notes, not part of the site
+    srcExclude: ['superpowers/**'],
+
     title: 'Keep',
     description: 'Collaborative, secure management of secrets across applications, environments, and teams.',
 
