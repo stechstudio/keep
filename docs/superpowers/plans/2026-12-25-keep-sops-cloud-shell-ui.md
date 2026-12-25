@@ -103,4 +103,4 @@
 
 - [x] README, guide, design and CI match what was built
 - [x] Whole suite on PHP 8.3 to 8.5 with oldest and newest dependencies, `install.sh` for every store, docs build
-- [ ] Review of all the work, then fix what holds up
+- [x] Review of all the work, then fix what holds up. The review covered everything once and the UI, shell and Cloud fixes once more. Still open: an independent check of the core and store fixes, and of the last UI, shell and Cloud fixes.

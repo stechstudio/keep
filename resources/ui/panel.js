@@ -186,7 +186,7 @@ function showCell(project, key, environment, refresh, { state, was, held, versio
       locked: `${environment.parent} is locked now, so Keep can't tell whether this key has a value there.`,
       none: 'There is no value any more.',
     }[now.state];
-    const keep = h('button', { type: 'button', class: 'button small', onclick: () => run(() => reopen(sheet, refresh, key.name, (project, key) => openCell(project, key, environment, refresh)), { sheet, problem, saving: true }) }, now.state === 'locked' ? "Don't save mine" : 'Keep theirs');
+    const keep = h('button', { type: 'button', class: 'button small', onclick: () => run(() => reopen(sheet, refresh, key.name, (project, key) => openCell(project, key, project.environments.find((now) => now.name === name) ?? environment, refresh)), { sheet, problem, saving: true }) }, now.state === 'locked' ? "Don't save mine" : 'Keep theirs');
 
     conflict.replaceChildren(h('div', { class: 'field', role: 'group', 'aria-labelledby': 'theirs' },
       h('p', { id: 'theirs' }, says),
