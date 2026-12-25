@@ -24,6 +24,20 @@ final class MemoryStores implements StoreFactory
             : $this->store($environment->name);
     }
 
+    public ?string $account = null;
+
+    public ?string $needs = null;
+
+    public function accountId(string $app, string $region): ?string
+    {
+        return $this->account;
+    }
+
+    public function needs(): ?string
+    {
+        return $this->needs;
+    }
+
     public function store(string $environment): MemoryStore
     {
         return $this->stores[$environment] ??= new MemoryStore;

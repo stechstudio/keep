@@ -14,6 +14,9 @@ final class Application extends Console
         parent::__construct('Keep', InstalledVersions::getPrettyVersion('stechstudio/keep') ?? 'dev');
 
         $this->addCommands([
+            new Commands\InitCommand($keep),
+            new Commands\AccessTemplateCommand($keep),
+            new Commands\DoctorCommand($keep),
             new Commands\SetCommand($keep),
             new Commands\GetCommand($keep),
             new Commands\ShowCommand($keep),

@@ -135,7 +135,7 @@ Every store keeps one item per key and environment.
 | Cut someone off | At once | At once | New versions only. Old commits stay readable to them. |
 | Two people edit at once | Safe for different keys | Safe for different keys | Safe for different keys |
 | Undo a delete | No | For 30 days | From git |
-| Cost | Free up to 4 KB per value | About $0.40 a month per key and environment | Free |
+| Cost | $1 a month per environment for its encryption key. Values over 4 KB cost $0.05 a month each. | The same $1, plus $0.40 a month per key and environment | Free |
 | Value limit | 4 KB, or 8 KB on the paid tier | 64 KB | None that matters |
 
 ### Parameter Store

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace STS\Keep\Tests\Support;
 
 use DateTimeImmutable;
+use STS\Keep\Exceptions\KeepException;
 use STS\Keep\Exceptions\KeyNotFound;
 use STS\Keep\Exceptions\Locked;
 use STS\Keep\Stores\Store;
@@ -17,6 +18,8 @@ final class MemoryStore implements Store
     private array $versions = [];
 
     public bool $locked = false;
+
+    public ?KeepException $failure = null;
 
     public function names(array $expected = []): array
     {
@@ -57,6 +60,10 @@ final class MemoryStore implements Store
 
     private function open(): void
     {
+        if ($this->failure !== null) {
+            throw $this->failure;
+        }
+
         if ($this->locked) {
             throw new Locked("This login can't open it.");
         }

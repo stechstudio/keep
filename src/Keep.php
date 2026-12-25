@@ -19,7 +19,7 @@ final class Keep
 
     public function __construct(
         public readonly string $directory,
-        private readonly StoreFactory $stores,
+        public readonly StoreFactory $stores,
     ) {}
 
     public function project(): Project

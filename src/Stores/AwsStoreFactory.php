@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace STS\Keep\Stores;
 
+use Aws\Exception\AwsException;
+use Aws\Exception\CredentialsException;
+use Aws\Sdk;
 use STS\Keep\EnvironmentDefinition;
 use STS\Keep\Exceptions\InvalidProject;
 use STS\Keep\Machine;
@@ -24,6 +27,20 @@ final class AwsStoreFactory implements StoreFactory
             'aws-secrets-manager' => new SecretsManager($session, $project->app, $environment->name),
             default => new ParameterStore($session, $project->app, $environment->name),
         };
+    }
+
+    public function accountId(string $app, string $region): ?string
+    {
+        try {
+            return (new Session($region, Machine::load($app)->defaultProfile(), null))->accountId();
+        } catch (AwsException|CredentialsException) {
+            return null;
+        }
+    }
+
+    public function needs(): ?string
+    {
+        return class_exists(Sdk::class) ? null : 'composer require aws/aws-sdk-php';
     }
 
     public function session(Project $project, EnvironmentDefinition $environment, bool $defaultLogin = false): Session

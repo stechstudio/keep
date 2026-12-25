@@ -32,6 +32,12 @@ final class Environment
         return $this->definition->name;
     }
 
+    /** Reads this environment alone, to find out whether this login can. */
+    public function ensureOpen(): void
+    {
+        $this->store()->read($this->expected());
+    }
+
     /** @return array<string, Value> */
     public function values(): array
     {
