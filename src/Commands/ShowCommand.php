@@ -6,8 +6,6 @@ namespace STS\Keep\Commands;
 
 use STS\Keep\Value;
 use Symfony\Component\Console\Attribute\AsCommand;
-use Symfony\Component\Console\Formatter\OutputFormatter;
-use Symfony\Component\Console\Helper\Table;
 use Symfony\Component\Console\Input\InputOption;
 
 #[AsCommand('show', 'Show every key in an environment and where its value comes from')]
@@ -32,7 +30,7 @@ final class ShowCommand extends Command
         $values = $environment->values();
 
         if ($this->input->getOption('json')) {
-            $this->json(array_map($this->describe(...), $values));
+            $this->json((object) array_map($this->describe(...), $values));
 
             return self::SUCCESS;
         }
@@ -43,14 +41,10 @@ final class ShowCommand extends Command
             return self::SUCCESS;
         }
 
-        (new Table($this->output))
-            ->setHeaders(['Key', 'Value', 'From'])
-            ->setRows(array_map(fn (Value $value) => [
-                $value->key,
-                OutputFormatter::escape($this->display($value)),
-                $value->from,
-            ], array_values($values)))
-            ->render();
+        $this->table(['Key', 'Value', 'From'], array_values(array_map(
+            fn (Value $value) => [$value->key, $this->display($value->key, $value->value), $value->from],
+            $values,
+        )));
 
         return self::SUCCESS;
     }

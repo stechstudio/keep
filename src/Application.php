@@ -18,6 +18,12 @@ final class Application extends Console
             new Commands\GetCommand($keep),
             new Commands\ShowCommand($keep),
             new Commands\DeleteCommand($keep),
+            new Commands\StatusCommand($keep),
+            new Commands\CheckCommand($keep),
+            new Commands\DiffCommand($keep),
+            new Commands\CopyCommand($keep),
+            new Commands\HistoryCommand($keep),
+            new Commands\RestoreCommand($keep),
         ]);
     }
 }

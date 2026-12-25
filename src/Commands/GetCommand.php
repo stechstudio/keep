@@ -29,7 +29,7 @@ final class GetCommand extends Command
 
         $value = $environment->value($key);
 
-        $this->line($this->revealing() ? $value->value : $this->display($value));
+        $this->line($this->revealing() ? $value->value : $this->display($key, $value->value));
 
         if ($value->from !== $environment->name()) {
             $this->note("This comes from [{$value->from}].");

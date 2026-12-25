@@ -9,9 +9,9 @@ use STS\Keep\Environment;
 use STS\Keep\Exceptions\CommandFailed;
 use STS\Keep\Exceptions\KeepException;
 use STS\Keep\Keep;
-use STS\Keep\Value;
 use Symfony\Component\Console\Command\Command as SymfonyCommand;
 use Symfony\Component\Console\Formatter\OutputFormatter;
+use Symfony\Component\Console\Helper\Table;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Input\StreamableInputInterface;
@@ -73,10 +73,10 @@ abstract class Command extends SymfonyCommand
 
     protected function environment(): Environment
     {
-        $name = $this->input->getOption('env') ?? getenv('KEEP_ENV');
+        $chosen = $this->chosenEnvironment();
 
-        if (is_string($name) && $name !== '') {
-            return $this->keep->environment($name);
+        if ($chosen !== null) {
+            return $chosen;
         }
 
         if (! $this->interactive()) {
@@ -84,6 +84,14 @@ abstract class Command extends SymfonyCommand
         }
 
         return $this->keep->environment((string) select('Which environment?', array_keys($this->keep->project()->environments())));
+    }
+
+    /** The environment from --env or KEEP_ENV, if either is given. */
+    protected function chosenEnvironment(): ?Environment
+    {
+        $name = $this->input->getOption('env') ?? getenv('KEEP_ENV');
+
+        return is_string($name) && $name !== '' ? $this->keep->environment($name) : null;
     }
 
     /** @param string $action completes "… is protected. Add --yes to" */
@@ -131,11 +139,11 @@ abstract class Command extends SymfonyCommand
     }
 
     /** The value for a person to read: hidden unless it isn't a secret or they asked. */
-    protected function display(Value $value): string
+    protected function display(string $key, string $value): string
     {
         return match (true) {
-            $value->value === '' => '(blank)',
-            $this->revealing() || $this->isPlain($value->key) => $value->value,
+            $value === '' => '(blank)',
+            $this->revealing() || $this->isPlain($key) => $value,
             default => self::MASK,
         };
     }
@@ -151,10 +159,22 @@ abstract class Command extends SymfonyCommand
         $this->output->writeln($text, OutputInterface::OUTPUT_RAW);
     }
 
-    /** @param array<mixed> $data */
-    protected function json(array $data): void
+    /** @param array<mixed>|object $data */
+    protected function json(array|object $data): void
     {
-        $this->line(json_encode((object) $data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        $this->line(json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @param  list<string>  $headers
+     * @param  list<list<string>>  $rows
+     */
+    protected function table(array $headers, array $rows): void
+    {
+        (new Table($this->output))
+            ->setHeaders($headers)
+            ->setRows(array_map(fn (array $row) => array_map(OutputFormatter::escape(...), $row), $rows))
+            ->render();
     }
 
     /** Tells the person something without mixing it into the result. */

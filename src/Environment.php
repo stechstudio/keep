@@ -8,6 +8,7 @@ use STS\Keep\Exceptions\KeepException;
 use STS\Keep\Exceptions\KeyNotFound;
 use STS\Keep\Exceptions\Locked;
 use STS\Keep\Exceptions\LoginExpired;
+use STS\Keep\Exceptions\NotDeployable;
 use STS\Keep\Exceptions\UnwritableValue;
 use STS\Keep\Stores\Store;
 use STS\Keep\Stores\StoreFactory;
@@ -76,6 +77,28 @@ final class Environment
         return array_keys(array_diff_key($required, $names));
     }
 
+    /** @return array<string, KeyState> every listed or stored key */
+    public function states(): array
+    {
+        $names = $this->names();
+        $states = array_map(fn (string $from) => $from === $this->name() ? KeyState::Set : KeyState::Inherited, $names);
+
+        foreach ($this->project->keys() as $key => $rule) {
+            $states[$key] ??= $rule->requiredIn($this->definition) ? KeyState::Missing : KeyState::Unset;
+        }
+
+        ksort($states);
+
+        return $states;
+    }
+
+    public function ensureDeployable(): void
+    {
+        if (! $this->definition->deployable) {
+            throw new NotDeployable("[{$this->name()}] is only for sharing values: keep.json says it isn't deployable. Use an environment that extends it.");
+        }
+    }
+
     /** @return list<string> stored keys that keep.json doesn't list */
     public function undeclared(): array
     {
@@ -101,15 +124,9 @@ final class Environment
 
     public function delete(string $key): void
     {
-        if ($this->deleteOwn($key)) {
-            return;
+        if (! $this->deleteOwn($key)) {
+            throw $this->notHere($key);
         }
-
-        $from = $this->parent?->names()[$key] ?? null;
-
-        throw new KeyNotFound($from === null
-            ? "[{$key}] has no value in [{$this->name()}]."
-            : "[{$this->name()}] takes [{$key}] from [{$from}]. Delete it there.");
     }
 
     /** Deletes the value held here. Returns false if there isn't one. */
@@ -127,7 +144,33 @@ final class Environment
     /** @return non-empty-list<Version> newest first */
     public function history(string $key): array
     {
-        return $this->store()->history($key);
+        try {
+            return $this->store()->history($key);
+        } catch (KeyNotFound) {
+            throw $this->notHere($key);
+        }
+    }
+
+    public function restore(string $key, string $version): void
+    {
+        foreach ($this->history($key) as $earlier) {
+            if ($earlier->id === $version) {
+                $this->set($key, $earlier->value);
+
+                return;
+            }
+        }
+
+        throw new KeyNotFound("[{$key}] has no version [{$version}] in [{$this->name()}]. Run keep history to see them.");
+    }
+
+    private function notHere(string $key): KeyNotFound
+    {
+        $from = $this->parent?->names()[$key] ?? null;
+
+        return new KeyNotFound($from === null
+            ? "[{$key}] has no value in [{$this->name()}]."
+            : "[{$this->name()}] takes [{$key}] from [{$from}]. Use --env={$from}.");
     }
 
     /** @return list<string> */
