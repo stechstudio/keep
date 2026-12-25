@@ -4,6 +4,8 @@
 declare(strict_types=1);
 
 use STS\Keep\Application;
+use STS\Keep\Keep;
+use STS\Keep\Stores\AwsStoreFactory;
 
 $autoloader = $GLOBALS['_composer_autoload_path'] ?? dirname(__DIR__).'/vendor/autoload.php';
 
@@ -14,4 +16,4 @@ if (! is_file($autoloader)) {
 
 require $autoloader;
 
-exit((new Application)->run());
+exit((new Application(new Keep((string) getcwd(), new AwsStoreFactory)))->run());

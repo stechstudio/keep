@@ -9,8 +9,15 @@ use Symfony\Component\Console\Application as Console;
 
 final class Application extends Console
 {
-    public function __construct()
+    public function __construct(Keep $keep)
     {
         parent::__construct('Keep', InstalledVersions::getPrettyVersion('stechstudio/keep') ?? 'dev');
+
+        $this->addCommands([
+            new Commands\SetCommand($keep),
+            new Commands\GetCommand($keep),
+            new Commands\ShowCommand($keep),
+            new Commands\DeleteCommand($keep),
+        ]);
     }
 }
