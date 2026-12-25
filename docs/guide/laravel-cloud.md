@@ -23,7 +23,13 @@ Then sign in with Laravel's [Cloud CLI](https://github.com/laravel/cloud-cli):
 cloud auth
 ```
 
-Keep uses that login and doesn't save it anywhere else. In CI, set `LARAVEL_CLOUD_TOKEN` instead. If you use several organizations, put the app's ID in `keep.json` instead of its name. `push` shows the ID.
+Keep uses that login and doesn't save it anywhere else. In CI, set `LARAVEL_CLOUD_TOKEN` instead.
+
+Anyone in your organization can rename an app, and two organizations can use the same name. To be exact, use the IDs that `push` shows. Keep never takes an ID for a name:
+
+```json
+"cloud": { "app_id": "the-app-id", "environment_id": "the-environment-id" }
+```
 
 ## Send the values
 
@@ -46,4 +52,4 @@ vendor/bin/keep push --env=production --prune
 
 Keep asks before it removes anything, because Cloud can't bring it back. In a script, `--yes` answers for you, so run it with `--dry-run` first. Keep sends and checks the new values before it removes the old ones.
 
-Cloud holds at most 25 KB of variables for one environment. If you have more, `push` stops and changes nothing.
+Cloud holds at most 25 KB of variables for one environment. If you have more, `push` stops and changes nothing. Old and new variables must fit together, even with `--prune`, because Keep adds before it removes. If they don't fit, remove some in Cloud first.

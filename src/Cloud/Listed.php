@@ -23,8 +23,8 @@ final readonly class Listed
         return "{$this->name} ({$this->id})";
     }
 
-    public function isCalled(string $name): bool
+    public function matches(Reference $wanted): bool
     {
-        return in_array($name, [$this->id, $this->name, $this->slug], true);
+        return in_array($wanted->value, $wanted->isId ? [$this->id] : [$this->name, $this->slug], true);
     }
 }

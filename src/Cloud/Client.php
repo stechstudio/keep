@@ -23,23 +23,24 @@ final readonly class Client
 
         if (count($apps) !== 1) {
             throw new CloudFailed($apps === []
-                ? "Your Laravel Cloud login can't see an app named [{$link->app}]."
-                : "Several Laravel Cloud apps are named [{$link->app}]. Put one of these in keep.json instead: ".implode(', ', array_keys($apps)).'.');
+                ? "Your Laravel Cloud login can't see an app {$link->app->describe()}.".($link->app->isId ? '' : ' If that is an ID, call it app_id in keep.json.')
+                : "Several Laravel Cloud apps are {$link->app->describe()}. In keep.json, replace app with app_id and one of these: ".implode(', ', array_keys($apps)).'.');
         }
 
         [$app, $token] = array_values($apps)[0];
         $environments = $this->listing($token, "/applications/{$app->id}/environments");
-        $matches = array_values(array_filter($environments, fn (Listed $environment) => $environment->isCalled($link->environment)));
+        $matches = array_values(array_filter($environments, fn (Listed $environment) => $environment->matches($link->environment)));
 
         if (count($matches) === 1) {
             return new Target($matches[0]->id, $token, "{$app->describe()}, environment {$matches[0]->describe()}");
         }
 
         throw new CloudFailed($matches !== []
-            ? "The Laravel Cloud app [{$link->app}] has several environments named [{$link->environment}]. Put one of these in keep.json instead: "
+            ? "The Laravel Cloud app [{$app->name}] has several environments {$link->environment->describe()}. In keep.json, replace environment with environment_id and one of these: "
                 .implode(', ', array_map(fn (Listed $environment) => $environment->id, $matches)).'.'
-            : "The Laravel Cloud app [{$link->app}] has no environment named [{$link->environment}]. It has: "
-            .implode(', ', array_map(fn (Listed $environment) => $environment->name, $environments)).'.');
+            : "The Laravel Cloud app [{$app->name}] has no environment {$link->environment->describe()}. It has: "
+                .implode(', ', array_map(fn (Listed $environment) => $environment->describe(), $environments)).'.'
+                .($link->environment->isId ? '' : ' If you gave an ID, call it environment_id in keep.json.'));
     }
 
     /** @return array<string, string> */
@@ -57,7 +58,7 @@ final readonly class Client
             $key = is_array($variable) ? $variable['key'] ?? null : null;
 
             // A blank value may come back as null. No value at all means something else.
-            if (! is_string($key) || ! array_key_exists('value', $variable) || ! is_string($variable['value'] ?? '')) {
+            if (! is_string($key) || isset($values[$key]) || ! array_key_exists('value', $variable) || ! is_string($variable['value'] ?? '')) {
                 throw $this->unexpected();
             }
 
@@ -92,8 +93,8 @@ final readonly class Client
         }
     }
 
-    /** @return array<string, array{Listed, string}> each app with this name and a login for it, by the app's ID */
-    private function apps(string $name): array
+    /** @return array<string, array{Listed, string}> each app this could mean and a login for it, by the app's ID */
+    private function apps(Reference $wanted): array
     {
         $apps = [];
         $refused = null;
@@ -101,7 +102,7 @@ final readonly class Client
         foreach (Login::tokens() as $token) {
             try {
                 foreach ($this->listing($token, '/applications') as $app) {
-                    if ($app->isCalled($name)) {
+                    if ($app->matches($wanted)) {
                         $apps[$app->id] ??= [$app, $token];
                     }
                 }
@@ -112,9 +113,9 @@ final readonly class Client
 
         // The login that was refused may see an app with the same name. Only an ID can't be mistaken.
         return match (true) {
-            $refused === null || isset($apps[$name]) => $apps,
+            $refused === null || ($wanted->isId && $apps !== []) => $apps,
             $apps === [] => throw $refused,
-            default => throw new LoginExpired("Laravel Cloud refused one of your logins, so Keep can't tell whether it also has an app named [{$name}]. Sign in again with: cloud auth. Or put the app's ID in keep.json."),
+            default => throw new LoginExpired("Laravel Cloud refused one of your logins, so Keep can't tell whether it also has an app {$wanted->describe()}. Sign in again with: cloud auth. Or use app_id instead of app in keep.json."),
         };
     }
 

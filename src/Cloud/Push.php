@@ -49,15 +49,30 @@ final readonly class Push
         return $this->added === [] && $this->changed === [] && ($this->extra === [] || ! $prune);
     }
 
-    /** Cloud also counts quotes, so it may refuse a little less than this. */
-    public function ensureItFits(bool $prune): void
+    /** Adding comes before removing, so everything has to fit at the same time. */
+    public function ensureItFits(): void
     {
-        $all = $prune ? $this->values : $this->values + $this->current;
-        $bytes = array_sum(array_map(fn (string $key, string $value) => strlen("{$key}={$value}"), array_keys($all), $all));
+        $most = number_format(self::MOST_BYTES);
+        $own = $this->bytes($this->values);
+        $all = $this->bytes($this->values + $this->current);
 
-        if ($bytes > self::MOST_BYTES) {
-            throw new CloudFailed('That is '.number_format($bytes).' bytes, and Laravel Cloud holds at most '.number_format(self::MOST_BYTES).' for one environment. Nothing was changed.');
+        if ($own > self::MOST_BYTES) {
+            throw new CloudFailed('That is '.number_format($own)." bytes, and Laravel Cloud holds at most {$most} for one environment. Nothing was changed.");
         }
+
+        if ($all > self::MOST_BYTES) {
+            throw new CloudFailed('Together with what only Laravel Cloud has, that is '.number_format($all)." bytes, and it holds at most {$most} for one environment. Nothing was changed. Remove some of these in Laravel Cloud first: ".implode(', ', $this->extra).'.');
+        }
+    }
+
+    /**
+     * Cloud also counts quotes, so it may refuse a little less than this.
+     *
+     * @param  array<string, string>  $values
+     */
+    private function bytes(array $values): int
+    {
+        return array_sum(array_map(fn (string $key, string $value) => strlen("{$key}={$value}"), array_keys($values), $values));
     }
 
     /** Exactly where the values go. */

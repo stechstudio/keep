@@ -123,12 +123,36 @@ describe('stopping', function () {
             ->and($this->console->err)->toContain('SAME');
     });
 
+    it('never takes an ID for a name, or a name for an ID', function (array $cloud, string $says) {
+        // Anyone can choose a slug that looks like the ID of another app or environment.
+        $lookalike = FakeCloud::app('app-2', 'Acme Shop', 'app-9');
+        $lookalike['environments'][1]['slug'] = 'env-9';
+        $this->cloud->change(['organizations' => ['good-token' => [$lookalike]]]);
+        file_put_contents($this->console->directory.'/keep.json', json_encode(projectData(['environments' => ['staging' => ['cloud' => $cloud]]])));
+
+        expect($this->console->run('push --env=staging --yes'))->toBe(1)
+            ->and($this->console->err)->toContain($says);
+    })->with([
+        'the ID of an app nobody can see' => [['app_id' => 'app-9', 'environment' => 'main'], 'app-9'],
+        'the ID of an environment that is gone' => [['app_id' => 'app-2', 'environment_id' => 'env-9'], 'env-9'],
+        'an ID where a name belongs' => [['app' => 'app-2', 'environment' => 'main'], 'app_id'],
+        'an ID where the name of an environment belongs' => [['app_id' => 'app-2', 'environment' => 'app-2-main'], 'environment_id'],
+    ]);
+
     it('stops when it would not fit', function () {
         $this->store->set('BIG', str_repeat('x', 24_990));
 
-        expect($this->console->run('push --env=production --yes'))->toBe(1)
-            ->and($this->console->err)->toContain('25,000');
+        expect($this->console->run('push --env=production --yes --prune'))->toBe(1)
+            ->and($this->console->err)->toContain('25,000')->not->toContain('first');
     });
+
+    it('stops when it would only fit after removing something, because adding comes first', function (string $options) {
+        $this->cloud->change(['variables' => ['app-2-production' => ['BY_HAND' => str_repeat('x', 13_000)]]]);
+        $this->store->set('BIG', str_repeat('y', 13_000));
+
+        expect($this->console->run("push --env=production --yes {$options}"))->toBe(1)
+            ->and($this->console->err)->toContain('25,000')->toContain('BY_HAND')->toContain('first');
+    })->with(['', '--prune']);
 
     it('explains how to connect an environment, and does not inherit the connection', function () {
         expect($this->console->run('push --env=production-eu --yes'))->toBe(1)
@@ -156,7 +180,7 @@ describe('stopping', function () {
             ->and($this->console->err)->toContain($says);
     })->with([
         'the app' => [['app' => 'nope', 'environment' => 'production'], '[nope]'],
-        'the environment' => [['app' => 'acme', 'environment' => 'nope'], 'main, production'],
+        'the environment' => [['app' => 'acme', 'environment' => 'nope'], 'main (app-2-main), production (app-2-production)'],
     ]);
 
     it('says what went wrong at the other end', function (int $status, array|string $body, string $says, array $headers = []) {
@@ -213,6 +237,16 @@ describe('checking', function () {
             ->and($this->console->err)->toContain('expect');
     });
 
+    it('does not guess when Cloud names a key twice', function () {
+        $this->cloud->answer('GET /api/environments/app-2-production', 200, ['data' => ['attributes' => ['environment_variables' => [
+            ['key' => 'SAME', 'value' => 'other'], ['key' => 'SAME', 'value' => 'same'],
+        ]]]]);
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('expect')
+            ->and($this->cloud->changesSent())->toBe([]);
+    });
+
     it('names the keys Cloud was told to remove but still has', function () {
         $this->cloud->change(['keeps' => true]);
 
@@ -251,13 +285,13 @@ describe('the login', function () {
         ($this->login)('good-token', 'stale-token');
 
         expect($this->console->run('push --env=production --yes'))->toBe(1)
-            ->and($this->console->err)->toContain('cloud auth')->toContain('ID')->not->toContain('-token')
+            ->and($this->console->err)->toContain('cloud auth')->toContain('app_id')->not->toContain('-token')
             ->and($this->cloud->changesSent())->toBe([]);
     });
 
     it('trusts an ID even when another login is refused', function () {
         ($this->login)('stale-token', 'good-token');
-        file_put_contents($this->console->directory.'/keep.json', json_encode(projectData(['environments' => ['production' => ['cloud' => ['app' => 'app-2', 'environment' => 'production']]]])));
+        file_put_contents($this->console->directory.'/keep.json', json_encode(projectData(['environments' => ['production' => ['cloud' => ['app_id' => 'app-2', 'environment_id' => 'app-2-production']]]])));
 
         expect($this->console->run('push --env=production --yes'))->toBe(0)
             ->and($this->cloud->changesSent()[0]['token'])->toBe('good-token');
@@ -299,4 +333,7 @@ it('checks the settings in keep.json', function (mixed $cloud) {
     'text' => ['acme'],
     'no environment' => [['app' => 'acme']],
     'a number' => [['app' => 'acme', 'environment' => 5]],
+    'a name and an ID' => [['app' => 'acme', 'app_id' => 'app-2', 'environment' => 'production']],
+    'two environments' => [['app' => 'acme', 'environment' => 'production', 'environment_id' => 'env-2']],
+    'a blank ID' => [['app' => 'acme', 'environment_id' => '']],
 ])->throws(InvalidProject::class, 'cloud');

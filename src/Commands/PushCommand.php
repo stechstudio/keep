@@ -31,7 +31,7 @@ final class PushCommand extends Command
 
         $values = $environment->deployableValues();
         $push = Push::plan($this->keep->cloud, $link, $values);
-        $where = "[{$link->app}/{$link->environment}] in Laravel Cloud";
+        $where = "[{$link->app->value}/{$link->environment->value}] in Laravel Cloud";
 
         $this->note("Laravel Cloud app {$push->destination()}");
 
@@ -50,7 +50,7 @@ final class PushCommand extends Command
             return self::SUCCESS;
         }
 
-        $push->ensureItFits($prune);
+        $push->ensureItFits();
 
         if ($this->input->getOption('dry-run')) {
             $this->note('Nothing was changed.');

@@ -8,6 +8,7 @@ use Closure;
 use JsonException;
 use stdClass;
 use STS\Keep\Cloud\Link;
+use STS\Keep\Cloud\Reference;
 use STS\Keep\Exceptions\InvalidProject;
 
 /** The project's keep.json. */
@@ -258,14 +259,29 @@ final class Project
 
     private function cloud(string $name, mixed $settings): ?Link
     {
-        $app = $settings instanceof stdClass ? $settings->app ?? null : null;
-        $environment = $settings instanceof stdClass ? $settings->environment ?? null : null;
+        if ($settings === null) {
+            return null;
+        }
 
-        return match (true) {
-            $settings === null => null,
-            is_string($app) && $app !== '' && is_string($environment) && $environment !== '' => new Link($app, $environment),
-            default => throw new InvalidProject("cloud must hold an app and an environment for [{$name}]."),
-        };
+        $app = $this->reference($settings, 'app');
+        $environment = $this->reference($settings, 'environment');
+
+        return $app !== null && $environment !== null
+            ? new Link($app, $environment)
+            : throw new InvalidProject("cloud must hold an app and an environment for [{$name}]. Give each one by name, or by ID as app_id and environment_id, but not both.");
+    }
+
+    /** @return Reference|null null unless there is exactly one, by name or by ID */
+    private function reference(mixed $settings, string $kind): ?Reference
+    {
+        $given = $settings instanceof stdClass
+            ? array_intersect_key(get_object_vars($settings), [$kind => true, "{$kind}_id" => true])
+            : [];
+        $value = reset($given);
+
+        return count($given) === 1 && is_string($value) && $value !== ''
+            ? new Reference($value, isId: ! isset($given[$kind]))
+            : null;
     }
 
     /** @return array<string, mixed> */
