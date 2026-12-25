@@ -6,6 +6,9 @@ const FIRST_VERSIONS = 5;
 /** True while there is typed text that closing would lose. */
 let unsaved = () => false;
 
+/** What each sheet is still waiting for. */
+const busy = new WeakMap();
+
 dialog.addEventListener('close', () => {
   // This arrives late, when the next panel may already be open.
   if (!dialog.open) {
@@ -438,15 +441,24 @@ export function openKey(project, key, refresh) {
  * @param changed  a button to offer if someone else made a change first
  */
 async function run(work, { sheet, problem, protection = null, changed = null, saving = false }) {
-  if (sheet.dataset.busy) {
-    return;
+  const focused = document.activeElement;
+  const earlier = busy.get(sheet);
+
+  if (earlier) {
+    // A second click does nothing. But a change waits for a value that is still loading, so a click on Save always counts.
+    if (!saving || sheet.inert) {
+      return;
+    }
+
+    sheet.inert = true;
+    await earlier;
   }
 
-  const focused = document.activeElement;
   let refusal = null;
+  let done;
 
   problem.hide();
-  sheet.dataset.busy = 'true';
+  busy.set(sheet, new Promise((resolve) => { done = resolve; }));
   sheet.inert = saving;
 
   try {
@@ -455,8 +467,9 @@ async function run(work, { sheet, problem, protection = null, changed = null, sa
     refusal = error;
   }
 
-  delete sheet.dataset.busy;
+  busy.delete(sheet);
   sheet.inert = false;
+  done();
 
   if (refusal === null) {
     return;
