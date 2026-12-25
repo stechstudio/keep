@@ -60,29 +60,48 @@ final readonly class Push
         }
     }
 
-    /** Sends the changes, then reads everything back to check it. */
+    /** Exactly where the values go. */
+    public function destination(): string
+    {
+        return $this->target->name;
+    }
+
+    /** Sends the changes and reads everything back to check it. Only then does it remove anything. */
     public function apply(bool $prune): void
     {
         $this->client->set($this->target, $this->added + $this->changed);
+        $this->ensureStored(array_intersect_key($this->current, array_flip($this->extra)));
 
-        if ($prune) {
-            $this->client->delete($this->target, $this->extra);
+        if (! $prune || $this->extra === []) {
+            return;
         }
 
+        $this->client->delete($this->target, $this->extra);
+        $left = array_keys(array_intersect_key($this->ensureStored(), array_flip($this->extra)));
+
+        if ($left !== []) {
+            throw new CloudFailed('Laravel Cloud still has: '.implode(', ', $left).'. Everything else was sent. Remove these in Laravel Cloud.');
+        }
+    }
+
+    /**
+     * @param  array<string, string>  $kept  values that only Cloud has, and that must still be there
+     * @return array<string, string> what Cloud has now
+     */
+    private function ensureStored(array $kept = []): array
+    {
         $stored = $this->client->variables($this->target);
-        $left = $prune ? array_keys(array_intersect_key($stored, array_flip($this->extra))) : [];
-        $wrong = array_keys(array_filter(
-            $this->values,
-            fn (string $value, string $key) => ($stored[$key] ?? null) !== $value,
-            ARRAY_FILTER_USE_BOTH,
-        ));
+        $wrong = array_keys(array_diff_assoc($this->values, $stored));
+        $lost = array_keys(array_diff_assoc($kept, $stored));
 
         if ($wrong !== []) {
             throw new CloudFailed('Laravel Cloud stored a different value for: '.implode(', ', $wrong).". It may remove spaces at the start or end. Don't deploy until this is fixed.");
         }
 
-        if ($left !== []) {
-            throw new CloudFailed('Laravel Cloud still has: '.implode(', ', $left).'. Everything else was sent. Remove these in Laravel Cloud.');
+        if ($lost !== []) {
+            throw new CloudFailed('Laravel Cloud no longer has the same value for: '.implode(', ', $lost).". Keep doesn't have these and didn't change them. Check them in Laravel Cloud before you deploy.");
         }
+
+        return $stored;
     }
 }

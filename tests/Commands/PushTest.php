@@ -45,6 +45,12 @@ describe('sending', function () {
         expect($this->console->out.$this->console->err)->not->toContain('new-value')->not->toContain('old-value')->not->toContain('theirs');
     });
 
+    it('says exactly where the values go before it sends them', function () {
+        $this->console->run('push --env=production --dry-run');
+
+        expect($this->console->err)->toContain('Acme Shop (app-2)')->toContain('production (app-2-production)');
+    });
+
     it('sends nothing on a dry run', function () {
         expect($this->console->run('push --env=production --dry-run'))->toBe(0)
             ->and($this->console->out)->toBe("Add ADDED\nChange CHANGED\n")
@@ -183,6 +189,30 @@ describe('checking', function () {
             ->and($this->console->err)->toContain('PADDED')->not->toContain('ADDED,')->not->toContain('padded ');
     });
 
+    it('removes nothing until the new values arrived intact', function () {
+        $this->store->set('PADDED', ' padded ');
+        $this->cloud->change(['trims' => true]);
+
+        expect($this->console->run('push --env=production --yes --prune'))->toBe(1)
+            ->and($this->console->err)->toContain('PADDED')
+            ->and($this->cloud->variables())->toHaveKey('BY_HAND');
+    });
+
+    it('notices when Cloud loses something it was not told to remove', function (?string $now) {
+        $this->cloud->change(['spoils' => ['BY_HAND' => $now]]);
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('no longer has the same value for: BY_HAND')->not->toContain('theirs');
+    })->with(['gone' => [null], 'changed' => ['spoiled']]);
+
+    it('does not take a missing value for a blank one', function () {
+        $this->store->set('SAME', '');
+        $this->cloud->answer('GET /api/environments/app-2-production', 200, ['data' => ['attributes' => ['environment_variables' => [['key' => 'SAME']]]]]);
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('expect');
+    });
+
     it('names the keys Cloud was told to remove but still has', function () {
         $this->cloud->change(['keeps' => true]);
 
@@ -211,7 +241,23 @@ describe('the login', function () {
     afterEach(fn () => unlink($this->file));
 
     it('uses the one from the cloud program that can see the app', function () {
-        ($this->login)('stale-token', 'other-token', 'good-token');
+        ($this->login)('other-token', 'good-token');
+
+        expect($this->console->run('push --env=production --yes'))->toBe(0)
+            ->and($this->cloud->changesSent()[0]['token'])->toBe('good-token');
+    });
+
+    it('does not trust a name while one login is refused, because that one may see another app with it', function () {
+        ($this->login)('good-token', 'stale-token');
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('cloud auth')->toContain('ID')->not->toContain('-token')
+            ->and($this->cloud->changesSent())->toBe([]);
+    });
+
+    it('trusts an ID even when another login is refused', function () {
+        ($this->login)('stale-token', 'good-token');
+        file_put_contents($this->console->directory.'/keep.json', json_encode(projectData(['environments' => ['production' => ['cloud' => ['app' => 'app-2', 'environment' => 'production']]]])));
 
         expect($this->console->run('push --env=production --yes'))->toBe(0)
             ->and($this->cloud->changesSent()[0]['token'])->toBe('good-token');

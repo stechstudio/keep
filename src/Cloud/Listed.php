@@ -18,6 +18,11 @@ final readonly class Listed
         return is_string($id) && is_string($name) && is_string($slug) ? new self($id, $name, $slug) : null;
     }
 
+    public function describe(): string
+    {
+        return "{$this->name} ({$this->id})";
+    }
+
     public function isCalled(string $name): bool
     {
         return in_array($name, [$this->id, $this->name, $this->slug], true);

@@ -69,6 +69,8 @@ foreach ($apps as $app) {
         }
 
         if ($path === "/api/environments/{$id}/variables" && $body['method'] === 'set') {
+            $state['variables'][$id] = array_filter(array_replace($state['variables'][$id], $state['spoils']), is_string(...));
+
             foreach ($body['variables'] as $variable) {
                 $state['variables'][$id][$variable['key']] = $state['trims'] ? trim($variable['value']) : $variable['value'];
             }

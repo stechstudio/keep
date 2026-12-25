@@ -33,6 +33,8 @@ final class PushCommand extends Command
         $push = Push::plan($this->keep->cloud, $link, $values);
         $where = "[{$link->app}/{$link->environment}] in Laravel Cloud";
 
+        $this->note("Laravel Cloud app {$push->destination()}");
+
         array_map(fn (string $key) => $this->line("Add {$key}"), array_keys($push->added));
         array_map(fn (string $key) => $this->line("Change {$key}"), array_keys($push->changed));
 

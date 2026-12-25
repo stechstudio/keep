@@ -34,6 +34,7 @@ final class FakeCloud
             'answers' => [],
             'trims' => false,
             'keeps' => false,
+            'spoils' => [],
             'requests' => [],
         ]);
 

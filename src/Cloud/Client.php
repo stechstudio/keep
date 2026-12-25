@@ -27,13 +27,12 @@ final readonly class Client
                 : "Several Laravel Cloud apps are named [{$link->app}]. Put one of these in keep.json instead: ".implode(', ', array_keys($apps)).'.');
         }
 
-        $id = (string) array_key_first($apps);
-        $token = $apps[$id];
-        $environments = $this->listing($token, "/applications/{$id}/environments");
+        [$app, $token] = array_values($apps)[0];
+        $environments = $this->listing($token, "/applications/{$app->id}/environments");
         $matches = array_values(array_filter($environments, fn (Listed $environment) => $environment->isCalled($link->environment)));
 
         if (count($matches) === 1) {
-            return new Target($matches[0]->id, $token);
+            return new Target($matches[0]->id, $token, "{$app->describe()}, environment {$matches[0]->describe()}");
         }
 
         throw new CloudFailed($matches !== []
@@ -55,13 +54,14 @@ final readonly class Client
         $values = [];
 
         foreach ($variables as $variable) {
-            $value = is_array($variable) ? $variable['value'] ?? '' : null;
+            $key = is_array($variable) ? $variable['key'] ?? null : null;
 
-            if (! is_string($value) || ! is_string($variable['key'] ?? null)) {
+            // A blank value may come back as null. No value at all means something else.
+            if (! is_string($key) || ! array_key_exists('value', $variable) || ! is_string($variable['value'] ?? '')) {
                 throw $this->unexpected();
             }
 
-            $values[$variable['key']] = $value;
+            $values[$key] = $variable['value'] ?? '';
         }
 
         return $values;
@@ -92,7 +92,7 @@ final readonly class Client
         }
     }
 
-    /** @return array<string, string> a login for each app with this name, by the app's ID */
+    /** @return array<string, array{Listed, string}> each app with this name and a login for it, by the app's ID */
     private function apps(string $name): array
     {
         $apps = [];
@@ -102,7 +102,7 @@ final readonly class Client
             try {
                 foreach ($this->listing($token, '/applications') as $app) {
                     if ($app->isCalled($name)) {
-                        $apps[$app->id] ??= $token;
+                        $apps[$app->id] ??= [$app, $token];
                     }
                 }
             } catch (LoginExpired $e) {
@@ -110,12 +110,12 @@ final readonly class Client
             }
         }
 
-        // The login that was refused may be the one that can see the app.
-        if ($apps === [] && $refused !== null) {
-            throw $refused;
-        }
-
-        return $apps;
+        // The login that was refused may see an app with the same name. Only an ID can't be mistaken.
+        return match (true) {
+            $refused === null || isset($apps[$name]) => $apps,
+            $apps === [] => throw $refused,
+            default => throw new LoginExpired("Laravel Cloud refused one of your logins, so Keep can't tell whether it also has an app named [{$name}]. Sign in again with: cloud auth. Or put the app's ID in keep.json."),
+        };
     }
 
     /** @return list<Listed> from every page */
