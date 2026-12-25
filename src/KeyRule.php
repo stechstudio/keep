@@ -1,0 +1,44 @@
+<?php
+
+declare(strict_types=1);
+
+namespace STS\Keep;
+
+use STS\Keep\Exceptions\InvalidProject;
+
+/** A name the app expects, and where it expects it. */
+final readonly class KeyRule
+{
+    /** @param list<string> $only */
+    public function __construct(
+        public string $name,
+        public bool $plain = false,
+        public bool $optional = false,
+        public array $only = [],
+    ) {
+        if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $name) !== 1) {
+            throw new InvalidProject("[{$name}] can't be used as a key. Use letters, numbers and underscores, and don't start with a number.");
+        }
+    }
+
+    public function requiredIn(EnvironmentDefinition $environment): bool
+    {
+        if (! $environment->deployable || $this->optional) {
+            return false;
+        }
+
+        return $this->only === []
+            || in_array($environment->name, $this->only, true)
+            || in_array($environment->parent, $this->only, true);
+    }
+
+    /** @return array<string, bool|list<string>> */
+    public function toArray(): array
+    {
+        return array_filter([
+            'plain' => $this->plain,
+            'optional' => $this->optional,
+            'only' => $this->only,
+        ]);
+    }
+}
