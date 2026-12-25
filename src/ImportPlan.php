@@ -58,12 +58,17 @@ final readonly class ImportPlan
         );
     }
 
-    public function apply(Environment $environment): void
+    /** @return list<string> things the person should know, such as a cost */
+    public function apply(Environment $environment): array
     {
+        $notes = [];
+
         foreach ($this->set as $key => $value) {
-            $environment->set($key, $value);
+            $notes[] = $environment->set($key, $value);
         }
 
         array_map($environment->register(...), [...$this->same, ...$this->different, ...$this->blank]);
+
+        return array_values(array_filter($notes));
     }
 }

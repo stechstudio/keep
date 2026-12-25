@@ -26,7 +26,7 @@ final class RestoreCommand extends Command
 
         $this->confirmProtected($environment, "restore [{$key}]");
 
-        $environment->restore($key, $version);
+        $this->note($environment->restore($key, $version));
 
         $this->note("Restored [{$key}] in [{$environment->name()}] to version [{$version}].");
 

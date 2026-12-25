@@ -178,8 +178,12 @@ abstract class Command extends SymfonyCommand
     }
 
     /** Tells the person something without mixing it into the result. */
-    protected function note(string $message): void
+    protected function note(?string $message): void
     {
+        if ($message === null) {
+            return;
+        }
+
         $this->error->writeln(OutputFormatter::escape($message));
     }
 

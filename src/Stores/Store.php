@@ -25,7 +25,8 @@ interface Store
      */
     public function read(array $expected = []): array;
 
-    public function set(string $key, string $value): void;
+    /** @return string|null something the person should know, such as a cost */
+    public function set(string $key, string $value): ?string;
 
     /** @throws KeyNotFound */
     public function delete(string $key): void;

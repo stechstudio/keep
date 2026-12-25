@@ -32,12 +32,14 @@ final class MemoryStore implements Store
         return array_map(fn (array $versions) => $versions[0]->value, $this->versions);
     }
 
-    public function set(string $key, string $value): void
+    public function set(string $key, string $value): ?string
     {
         $this->open();
         $versions = $this->versions[$key] ?? [];
         $this->versions[$key] = [new Version((string) (count($versions) + 1), $value, new DateTimeImmutable, 'tester'), ...$versions];
         ksort($this->versions);
+
+        return null;
     }
 
     public function delete(string $key): void

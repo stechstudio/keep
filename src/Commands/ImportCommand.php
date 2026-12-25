@@ -56,7 +56,7 @@ final class ImportCommand extends Command
         }
 
         if (! $dryRun) {
-            $plan->apply($environment);
+            array_map($this->note(...), $plan->apply($environment));
         }
 
         $this->report($plan, $environment->name(), $dryRun);

@@ -137,8 +137,12 @@ final class Environment
         return array_keys(array_diff_key($names ?? $this->names(), $this->project->keys()));
     }
 
-    /** Stores the value, then lists the key in keep.json if it's new or a rule is given. */
-    public function set(string $key, string $value, ?KeyRule $rule = null): void
+    /**
+     * Stores the value, then lists the key in keep.json if it's new or a rule is given.
+     *
+     * @return string|null something the person should know, such as a cost
+     */
+    public function set(string $key, string $value, ?KeyRule $rule = null): ?string
     {
         $rule ??= $this->project->keys()[$key] ?? new KeyRule($key);
         array_map($this->project->environment(...), $rule->only);
@@ -147,11 +151,13 @@ final class Environment
             throw new UnwritableValue("The value for [{$key}] isn't plain text. Encode it first, for example with base64.");
         }
 
-        $this->store()->set($key, $value);
+        $note = $this->store()->set($key, $value);
 
         if ($rule != ($this->project->keys()[$key] ?? null)) {
             $this->project->addKey($rule);
         }
+
+        return $note;
     }
 
     public function delete(string $key): void
@@ -183,13 +189,12 @@ final class Environment
         }
     }
 
-    public function restore(string $key, string $version): void
+    /** @return string|null something the person should know, such as a cost */
+    public function restore(string $key, string $version): ?string
     {
         foreach ($this->history($key) as $earlier) {
             if ($earlier->id === $version) {
-                $this->set($key, $earlier->value);
-
-                return;
+                return $this->set($key, $earlier->value);
             }
         }
 

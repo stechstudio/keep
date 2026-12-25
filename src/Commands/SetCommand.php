@@ -40,7 +40,7 @@ final class SetCommand extends Command
 
         $this->confirmProtected($environment, "set [{$key}]");
 
-        $environment->set($key, $this->value($key), $rule);
+        $this->note($environment->set($key, $this->value($key), $rule));
 
         $this->note("Set [{$key}] in [{$environment->name()}].");
 

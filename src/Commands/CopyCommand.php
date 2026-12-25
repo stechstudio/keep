@@ -30,7 +30,7 @@ final class CopyCommand extends Command
         $this->confirmProtected($from, "copy [{$key}] out of it");
         $this->confirmProtected($to, "set [{$key}]");
 
-        $to->set($key, $from->value($key)->value);
+        $this->note($to->set($key, $from->value($key)->value));
 
         $this->note("Copied [{$key}] from [{$from->name()}] to [{$to->name()}].");
 
