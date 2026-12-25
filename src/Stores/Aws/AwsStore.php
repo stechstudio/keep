@@ -70,8 +70,8 @@ abstract class AwsStore implements Store
             yield $page;
 
             // A page can be empty and still have more after it.
-            $arguments['NextToken'] = $page['NextToken'] ?? null;
-        } while ($arguments['NextToken'] !== null);
+            $arguments['NextToken'] = (string) ($page['NextToken'] ?? '');
+        } while ($arguments['NextToken'] !== '');
     }
 
     protected function noEncryptionKey(): StoreFailed

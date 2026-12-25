@@ -18,7 +18,12 @@ final class AwsStoreFactory implements StoreFactory
 
     public function make(Project $project, EnvironmentDefinition $environment, bool $defaultLogin = false): Store
     {
-        return new ParameterStore($this->session($project, $environment, $defaultLogin), $project->app, $environment->name);
+        $session = $this->session($project, $environment, $defaultLogin);
+
+        return match ($project->store) {
+            'aws-secrets-manager' => new SecretsManager($session, $project->app, $environment->name),
+            default => new ParameterStore($session, $project->app, $environment->name),
+        };
     }
 
     public function session(Project $project, EnvironmentDefinition $environment, bool $defaultLogin = false): Session
