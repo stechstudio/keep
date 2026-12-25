@@ -286,12 +286,14 @@ php artisan config:cache
 - **`grant` and `revoke` encrypt every value again** with a new data key. SOPS's own `updatekeys` keeps the old one.
 - **SOPS 3.11 is the oldest version that works.** Older ones can't read a list of age keys.
 - **`restore` takes the version as an argument**, because `--version` already belongs to Symfony.
-- **`push --prune` always asks**, protected or not, because Cloud has no history. `push` also counts a required key as missing if only Cloud has it.
+- **`push --prune` asks even for an environment that isn't protected**, because Cloud has no history. `--yes` answers for a script. `push` also counts a required key as missing if only Cloud has it.
 - **`copy` out of a protected environment asks too**, because it hands the value to other people.
 - **`export` asks a person before it drops lines that only their file has.** It never asks a script.
 - **Automatic key rotation is off in the template**, because each of the first two rotations adds $1 a month.
 - **The UI and shell were built without mockups first.** The UI also changes a key's settings and deletes a key everywhere.
 - **The UI opens the browser itself only on macOS**, through a private file, so that its token never appears in a list of running programs. Elsewhere it prints the address.
+- **The UI proves who it is before the page sends anything.** After Keep stops, another program can get the same port.
+- **The UI saves nothing if someone else changed the value first.** It shows their value and asks. AWS has no conditional write, so two people on different computers can still collide within the same moment.
 - **Not tested yet:** real AWS permissions, the four Laravel Cloud questions above, and a real server.
 
 ## Left to the builder
