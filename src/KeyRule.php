@@ -16,9 +16,14 @@ final readonly class KeyRule
         public bool $optional = false,
         public array $only = [],
     ) {
-        if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $name) !== 1) {
+        if (! self::validName($name)) {
             throw new InvalidProject("[{$name}] can't be used as a key. Use letters, numbers and underscores, and don't start with a number.");
         }
+    }
+
+    public static function validName(string $name): bool
+    {
+        return preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $name) === 1;
     }
 
     public function requiredIn(EnvironmentDefinition $environment): bool

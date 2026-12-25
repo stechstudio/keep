@@ -8,6 +8,7 @@ use STS\Keep\Exceptions\KeepException;
 use STS\Keep\Exceptions\KeyNotFound;
 use STS\Keep\Exceptions\Locked;
 use STS\Keep\Exceptions\LoginExpired;
+use STS\Keep\Exceptions\MissingKeys;
 use STS\Keep\Exceptions\NotDeployable;
 use STS\Keep\Exceptions\UnwritableValue;
 use STS\Keep\Stores\Store;
@@ -99,10 +100,41 @@ final class Environment
         }
     }
 
-    /** @return list<string> stored keys that keep.json doesn't list */
-    public function undeclared(): array
+    /**
+     * Everything an app needs to start, or an exception that says why not.
+     *
+     * @param  array<string, mixed>  $present  keys the app already has from somewhere else
+     * @return array<string, string>
+     */
+    public function deployableValues(array $present = []): array
     {
-        return array_keys(array_diff_key($this->names(), $this->project->keys()));
+        $this->ensureDeployable();
+
+        $values = array_map(fn (Value $value) => $value->value, $this->values());
+        $missing = $this->missingFrom($values + $present);
+
+        if ($missing !== []) {
+            throw new MissingKeys("[{$this->name()}] is missing: ".implode(', ', $missing).'. Nothing was changed.');
+        }
+
+        return $values;
+    }
+
+    /** Lists a key in keep.json without giving it a value. */
+    public function register(string $key): void
+    {
+        if (! isset($this->project->keys()[$key])) {
+            $this->project->addKey(new KeyRule($key));
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $names  names already read, by key
+     * @return list<string> stored keys that keep.json doesn't list
+     */
+    public function undeclared(?array $names = null): array
+    {
+        return array_keys(array_diff_key($names ?? $this->names(), $this->project->keys()));
     }
 
     /** Stores the value, then lists the key in keep.json if it's new or a rule is given. */

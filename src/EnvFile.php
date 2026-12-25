@@ -33,6 +33,11 @@ final class EnvFile
             $content .= self::line($key, $value);
         }
 
+        // Each line reads back correctly on its own. Make sure they do together.
+        if (self::parse($content) !== $values) {
+            throw new UnwritableValue("These values can't be written to a .env file without changing them.");
+        }
+
         return $content;
     }
 

@@ -29,7 +29,7 @@ abstract class Command extends SymfonyCommand
 
     protected OutputInterface $output;
 
-    private OutputInterface $error;
+    protected OutputInterface $error;
 
     public function __construct(protected readonly Keep $keep)
     {
@@ -189,7 +189,7 @@ abstract class Command extends SymfonyCommand
     }
 
     /** @return resource */
-    private function inputStream()
+    protected function inputStream()
     {
         return ($this->input instanceof StreamableInputInterface ? $this->input->getStream() : null) ?? STDIN;
     }
