@@ -2,10 +2,12 @@
 
 use STS\Keep\EnvironmentDefinition;
 use STS\Keep\Exceptions\InvalidProject;
+use STS\Keep\Exceptions\Locked;
 use STS\Keep\Project;
 use STS\Keep\Stores\Aws\Session;
 use STS\Keep\Stores\AwsStoreFactory;
 use STS\Keep\Stores\ParameterStore;
+use STS\Keep\Tests\Support\FakeAws;
 
 beforeEach(function () {
     $this->home = temporaryDirectory();
@@ -31,6 +33,29 @@ it('signs in with a named profile from either AWS file', function (string $file,
     'keys in config' => ['config', "[profile acme-production]\naws_access_key_id=from-profile\naws_secret_access_key=x\n"],
     'a program in config' => ['config', "[profile acme-production]\ncredential_process=echo '{\"Version\":1,\"AccessKeyId\":\"from-profile\",\"SecretAccessKey\":\"x\"}'\n"],
 ]);
+
+it('uses one login for every AWS service, so the checked account is the one it reads', function () {
+    $session = new Session('us-east-1', null, null);
+    $key = fn ($client) => $client->getCredentials()->wait()->getAccessKeyId();
+
+    expect($key($session->ssm()))->toBe('from-environment');
+    putenv('AWS_ACCESS_KEY_ID=someone-else');
+
+    expect($key($session->ssm()))->toBe('from-environment')
+        ->and($key($session->secretsManager()))->toBe('from-environment');
+});
+
+it('checks the account again when the login changes', function () {
+    $aws = new FakeAws([['Account' => '111111111111'], ['Account' => '222222222222']]);
+    $session = $aws->session(account: '111111111111');
+
+    $session->verifyAccount();
+    $session->verifyAccount();
+    expect($aws->operations())->toBe(['GetCallerIdentity']);
+
+    $aws->accessKey = 'another';
+    expect(fn () => $session->verifyAccount())->toThrow(Locked::class, '222222222222');
+});
 
 it('suggests the right way to sign in', function (string $config, ?string $profile, string $says) {
     file_put_contents("{$this->home}/config", $config);

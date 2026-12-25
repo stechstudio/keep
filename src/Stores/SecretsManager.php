@@ -58,8 +58,7 @@ final class SecretsManager extends AwsStore
                 throw $e;
             }
 
-            $this->call('RestoreSecret', ['SecretId' => $this->path($key)]);
-            $this->update($key, $value);
+            $this->bringBack($key, $value);
         }
 
         return null;
@@ -205,6 +204,24 @@ final class SecretsManager extends AwsStore
             return ! isset($this->call('DescribeSecret', ['SecretId' => $this->path($key)])['DeletedDate']);
         } catch (KeyNotFound) {
             return false;
+        }
+    }
+
+    /** A deleted secret has to come back with its old value before it can get a new one. */
+    private function bringBack(string $key, string $value): void
+    {
+        $this->call('RestoreSecret', ['SecretId' => $this->path($key)]);
+
+        try {
+            $this->update($key, $value);
+        } catch (KeepException $e) {
+            try {
+                $this->delete($key);
+            } catch (KeepException) {
+                throw new StoreFailed("{$e->getMessage()} [{$key}] was deleted, but AWS may use its old value again now. To delete it, run: vendor/bin/keep delete {$key} --env={$this->environment}", previous: $e);
+            }
+
+            throw $e;
         }
     }
 

@@ -8,6 +8,7 @@ use Aws\Credentials\CredentialProvider;
 use Aws\Sdk;
 use Aws\SecretsManager\SecretsManagerClient;
 use Aws\Ssm\SsmClient;
+use Aws\Sts\StsClient;
 use STS\Keep\Exceptions\Locked;
 use STS\Keep\Exceptions\StoreFailed;
 
@@ -16,7 +17,10 @@ final class Session
 {
     private ?Sdk $sdk = null;
 
-    private bool $verified = false;
+    private ?StsClient $sts = null;
+
+    /** The access key last found to belong to the right account. */
+    private ?string $verified = null;
 
     /**
      * @param  string|null  $profile  null means the normal AWS lookup, which finds a server's instance role
@@ -43,7 +47,14 @@ final class Session
     /** Stops before reading the wrong account, where every key would look missing. */
     public function verifyAccount(): void
     {
-        if ($this->verified || $this->account === null) {
+        if ($this->account === null) {
+            return;
+        }
+
+        // While keep ui is open, someone can sign in again with another account.
+        $accessKey = $this->sts()->getCredentials()->wait()->getAccessKeyId();
+
+        if ($accessKey === $this->verified) {
             return;
         }
 
@@ -53,12 +64,12 @@ final class Session
             throw new Locked("{$this->describe()} belongs to AWS account {$actual}, but keep.json says {$this->account}. Set the right login in your personal Keep file.");
         }
 
-        $this->verified = true;
+        $this->verified = $accessKey;
     }
 
     public function accountId(): string
     {
-        return (string) $this->sdk()->createSts()->getCallerIdentity()['Account'];
+        return (string) $this->sts()->getCallerIdentity()['Account'];
     }
 
     public function describe(): string
@@ -81,6 +92,11 @@ final class Session
         return "Run: {$command} --profile {$this->profile}";
     }
 
+    private function sts(): StsClient
+    {
+        return $this->sts ??= $this->sdk()->createSts();
+    }
+
     private function sdk(): Sdk
     {
         if (! class_exists(Sdk::class)) {
@@ -92,7 +108,11 @@ final class Session
             'region' => $this->region,
             'retries' => ['mode' => 'standard', 'max_attempts' => 5],
             'http' => ['connect_timeout' => 5, 'timeout' => 20],
-        ] + ($this->profile === null ? [] : ['credentials' => $this->credentials($this->profile)]));
+            // One lookup for every service. Otherwise each could find another login than the one that was checked.
+            'credentials' => $this->profile === null
+                ? CredentialProvider::defaultProvider(['region' => $this->region])
+                : $this->credentials($this->profile),
+        ]);
     }
 
     /**

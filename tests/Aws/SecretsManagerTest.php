@@ -150,6 +150,18 @@ it('brings back a secret waiting to be deleted before setting it', function () {
     expect($aws->operations())->toBe(['UpdateSecret', 'DescribeSecret', 'RestoreSecret', 'UpdateSecret']);
 });
 
+it('deletes a secret again when it was brought back but not set', function () {
+    $aws = new FakeAws(['InvalidRequestException', ['DeletedDate' => new DateTimeImmutable], [], 'EncryptionFailure', []]);
+
+    expect(fn () => secretsManager($aws)->set('A', 'x'))->toThrow(StoreFailed::class, 'access:template')
+        ->and($aws->operations())->toBe(['UpdateSecret', 'DescribeSecret', 'RestoreSecret', 'UpdateSecret', 'DeleteSecret'])
+        ->and($aws->calls[4][1]['RecoveryWindowInDays'])->toBe(30);
+
+    $aws = new FakeAws(['InvalidRequestException', ['DeletedDate' => new DateTimeImmutable], [], 'EncryptionFailure', 'InternalServiceError']);
+
+    expect(fn () => secretsManager($aws)->set('A', 'x'))->toThrow(StoreFailed::class, 'keep delete A --env=production');
+});
+
 it('points to the template when the encryption key does not exist', function (string $code) {
     secretsManager(new FakeAws(['ResourceNotFoundException', $code]))->set('A', 'x');
 })->with(['ResourceNotFoundException', 'EncryptionFailure', 'InvalidParameterException'])->throws(StoreFailed::class, 'access:template');

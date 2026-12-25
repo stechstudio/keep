@@ -93,10 +93,12 @@ abstract class AwsStore implements Store
     {
         $code = (string) $e->getAwsErrorCode();
 
-        // Leave out AWS's own message unless it's safe, because it can quote the value that was sent.
+        // AWS's own message can quote the value that was sent, so take nothing from it but the name of a permission.
+        $permission = preg_match('/not authorized to perform: ([a-z0-9-]+:[A-Za-z]+)/i', (string) $e->getAwsErrorMessage(), $found) === 1 ? $found[1] : null;
+
         return match (true) {
             in_array($code, self::EXPIRED, true) => $this->loginExpired(),
-            str_starts_with($code, 'AccessDenied') => $this->locked((string) $e->getAwsErrorMessage()),
+            str_starts_with($code, 'AccessDenied') => $this->locked($permission === null ? "AWS refused {$e->getCommand()->getName()}." : "AWS doesn't allow it {$permission}."),
             $e->isConnectionError() => new StoreFailed("Can't reach AWS in {$this->session->region}. Check the network."),
             default => new StoreFailed("AWS refused {$e->getCommand()->getName()} for [{$this->environment}]: ".($code ?: 'unknown error').'.'),
         };

@@ -3,6 +3,7 @@
 use Aws\Command;
 use Aws\Exception\AwsException;
 use Aws\Exception\CredentialsException;
+use STS\Keep\Exceptions\KeepException;
 use STS\Keep\Exceptions\KeyNotFound;
 use STS\Keep\Exceptions\Locked;
 use STS\Keep\Exceptions\LoginExpired;
@@ -89,17 +90,21 @@ it('points to the template when the encryption key does not exist', function () 
     parameterStore(new FakeAws(['InvalidKeyId']))->set('A', 'x');
 })->throws(StoreFailed::class, 'access:template');
 
-it('never repeats what AWS says about a value', function () {
+it('never repeats what AWS says about a value', function (string $code, string $exception, string $says) {
     try {
-        parameterStore(new FakeAws(['ValidationException']))->set('A', 'hunter2');
-    } catch (StoreFailed $e) {
-        expect($e->getMessage())->toContain('ValidationException')->not->toContain('hunter2');
+        parameterStore(new FakeAws([$code]))->set('A', 'hunter2');
+    } catch (KeepException $e) {
+        expect($e)->toBeInstanceOf($exception)
+            ->and($e->getMessage())->toContain($says)->not->toContain('hunter2');
 
         return;
     }
 
     $this->fail('Nothing was thrown.');
-});
+})->with([
+    ['ValidationException', StoreFailed::class, 'ValidationException'],
+    ['AccessDeniedException', Locked::class, 'kms:Decrypt'],
+]);
 
 it('says when nobody is signed in or AWS cannot be reached', function () {
     $offline = new AwsException('cURL error 6', new Command('GetParametersByPath'), ['connection_error' => true]);

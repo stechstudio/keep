@@ -149,8 +149,9 @@ final readonly class AccessTemplate
             $parameter = 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/'.$path;
 
             return [
+                // GetParameter and GetParameters would also give out earlier values.
                 $this->allow([
-                    'ssm:GetParametersByPath', 'ssm:GetParameters', 'ssm:GetParameter',
+                    'ssm:GetParametersByPath',
                     ...($manage ? ['ssm:GetParameterHistory', 'ssm:PutParameter', 'ssm:DeleteParameter'] : []),
                 ], [['Fn::Sub' => $parameter], ['Fn::Sub' => "{$parameter}/*"]]),
                 $this->allow(['kms:Decrypt', ...($manage ? ['kms:Encrypt', 'kms:GenerateDataKey'] : [])], $key),

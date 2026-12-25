@@ -56,6 +56,12 @@ it('never lets the read policy change anything', function (string $store) {
         ->and(preg_grep('/\*/', $manage))->toBe([]);
 })->with(['aws-ssm', 'aws-secrets-manager']);
 
+it('gives a server no way to read earlier values from Parameter Store', function () {
+    $resources = ($this->resources)(($this->templates)()[0]->toArray());
+
+    expect(($this->actions)($resources['ProductionReadPolicy']))->toBe(['ssm:GetParametersByPath', 'kms:Decrypt']);
+});
+
 it('covers exactly one environment', function () {
     $ssm = json_encode(($this->resources)(($this->templates)()[0]->toArray())['ProductionReadPolicy'], JSON_UNESCAPED_SLASHES);
     $secrets = json_encode(($this->resources)(($this->templates)(['store' => 'aws-secrets-manager'])[0]->toArray())['ProductionReadPolicy'], JSON_UNESCAPED_SLASHES);
