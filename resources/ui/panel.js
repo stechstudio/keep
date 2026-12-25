@@ -7,9 +7,10 @@ const FIRST_VERSIONS = 5;
 let unsaved = () => false;
 
 dialog.addEventListener('close', () => {
-  // Take any value off the page as soon as it isn't needed.
-  dialog.replaceChildren();
-  unsaved = () => false;
+  // This arrives late, when the next panel may already be open.
+  if (!dialog.open) {
+    empty();
+  }
 });
 
 dialog.addEventListener('cancel', (event) => {
@@ -23,10 +24,26 @@ dialog.addEventListener('mousedown', (event) => {
   }
 });
 
+/** Takes any value off the page as soon as it isn't needed. */
+function empty() {
+  dialog.replaceChildren();
+  unsaved = () => false;
+}
+
+function close() {
+  dialog.close();
+  empty();
+}
+
 /** Closes the panel, but asks first if that would lose something. */
 function leave() {
+  // Wait for the answer, or nobody would see that a save went wrong.
+  if (dialog.querySelector('.sheet[inert]')) {
+    return;
+  }
+
   if (!unsaved()) {
-    dialog.close();
+    close();
 
     return;
   }
@@ -38,23 +55,42 @@ function leave() {
   const stay = h('button', { type: 'button', class: 'button small', onclick: () => question.remove() }, 'Keep editing');
   const question = h('div', { class: 'leaving', role: 'alertdialog', 'aria-labelledby': 'leaving' },
     h('p', { id: 'leaving' }, "You haven't saved what you typed."),
-    h('div', { class: 'actions' }, stay, h('button', { type: 'button', class: 'button small danger', onclick: () => dialog.close() }, 'Close without saving')));
+    h('div', { class: 'actions' }, stay, h('button', { type: 'button', class: 'button small danger', onclick: close }, 'Close without saving')));
 
   dialog.append(question);
   stay.focus();
 }
 
+/** Shows a panel in place of any other. Gives back its sheet, which later tells whether it's still the one on show. */
 function open(title, subtitle, ...content) {
-  clearToast();
-  dialog.replaceChildren(h('div', { class: 'sheet' },
+  const sheet = h('div', { class: 'sheet' },
     h('header', { class: 'sheet-head' },
       h('div', {}, h('h2', { id: 'panel-title', class: subtitle ? 'mono' : null }, title), subtitle && h('p', { class: 'quiet' }, subtitle)),
       h('button', { type: 'button', class: 'button icon-only ghost', 'aria-label': 'Close', onclick: leave }, icon('x-mark'))),
-    ...content));
+    ...content);
+
+  clearToast();
+  empty();
+  dialog.append(sheet);
   dialog.setAttribute('aria-labelledby', 'panel-title');
 
   if (!dialog.open) {
     dialog.showModal();
+  }
+
+  return sheet;
+}
+
+/** Opens the same key again, as it is now. */
+async function reopen(refresh, name, show) {
+  const project = await refresh();
+  const key = project?.keys.find((key) => key.name === name);
+
+  if (key) {
+    show(project, key);
+  } else {
+    close();
+    toast(project ? `${name} is gone.` : `Keep couldn't open ${name} again.`, { failed: true });
   }
 }
 
@@ -72,12 +108,22 @@ export function openCell(project, key, environment, refresh) {
   const eye = h('button', { type: 'button', class: 'button small with-icon', onclick: () => attempt(reveal) }, icon('eye'), 'Reveal');
   const copy = h('button', { type: 'button', class: 'button small with-icon', onclick: () => attempt(copyValue) }, icon('clipboard-document'), h('span', { 'aria-live': 'polite' }, 'Copy'));
   const remove = h('div', { class: 'part' });
+  const conflict = h('div', { class: 'contents' });
   let was = null;
   let warning = '';
 
-  const attempt = (work) => run(work, { problem, protection, scope: dialog, latest });
+  const attempt = (work) => run(work, { sheet, problem, protection });
 
-  const form = h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); attempt(save); } },
+  /** Changes something. If someone else did so first, offers to do it anyway after showing their value. */
+  const change = (work, anyway) => run(work, {
+    sheet,
+    problem,
+    protection,
+    saving: true,
+    changed: h('button', { type: 'button', class: 'button small', onclick: () => attempt(() => compare(work, anyway)) }, 'Show what changed'),
+  });
+
+  const form = h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); change(save, 'Save mine instead'); } },
     protection.element,
     h('div', { class: 'field' },
       h('div', { class: 'field-head' },
@@ -87,9 +133,10 @@ export function openCell(project, key, environment, refresh) {
       state === 'inherited' && h('p', { class: 'quiet' }, `This comes from ${environment.parent}. Save a value here to give ${name} its own.`),
       usedBy(project, key, environment)),
     problem.element,
+    conflict,
     h('div', { class: 'actions' }, saveButton));
 
-  open(key.name, h('span', {}, `In ${name}`), form, history, remove);
+  const sheet = open(key.name, h('span', {}, `In ${name}`), form, history, remove);
 
   unsaved = editor.changed;
   protection.input ? protection.input.focus() : editor.input.focus();
@@ -112,17 +159,28 @@ export function openCell(project, key, environment, refresh) {
     }
   }
 
-  /** Someone else saved first. Shows their change, and keeps anything typed here. */
-  async function latest() {
-    problem.hide();
+  /** Shows the value someone else saved, apart from anything typed here, and lets the person choose. */
+  async function compare(work, anyway) {
+    // In this order, a save in between shows up as another change.
+    const opened = await ask('open', about);
+    const theirs = opened.was === 'none' ? null : (await ask('reveal', { ...about, ...protection.fields() })).value;
+    const keep = h('button', { type: 'button', class: 'button small', onclick: () => attempt(() => reopen(refresh, key.name, (project, key) => openCell(project, key, environment, refresh))) }, 'Keep theirs');
 
-    if (!editor.changed()) {
-      editor.hide();
-      eye.hidden = false;
-    }
-
-    await load();
-    saveButton.focus();
+    conflict.replaceChildren(h('div', { class: 'field', role: 'group', 'aria-labelledby': 'theirs' },
+      h('p', { id: 'theirs' }, theirs === null ? 'There is no value any more.' : 'The value is now:'),
+      theirs !== null && valueBox(theirs),
+      h('div', { class: 'actions' }, keep, h('button', {
+        type: 'button',
+        class: 'button small danger',
+        onclick: () => {
+          was = opened.was;
+          conflict.replaceChildren();
+          saveButton.hidden = false;
+          change(work, anyway);
+        },
+      }, anyway))));
+    saveButton.hidden = true;
+    keep.focus();
   }
 
   async function reveal() {
@@ -131,6 +189,11 @@ export function openCell(project, key, environment, refresh) {
     }
 
     const { value } = await ask('reveal', { ...about, ...protection.fields() });
+
+    if (editor.changed()) {
+      throw new Error('You typed something in the meantime, so the saved value stays hidden.');
+    }
+
     editor.show(value);
     eye.hidden = true;
   }
@@ -157,7 +220,10 @@ export function openCell(project, key, environment, refresh) {
   }
 
   function finish(message, answer) {
-    dialog.close();
+    if (sheet.isConnected) {
+      close();
+    }
+
     announce(project, message, answer);
     refresh();
   }
@@ -180,19 +246,25 @@ export function openCell(project, key, environment, refresh) {
 
   function versionRow(version, current) {
     const value = h('div', {});
-    const show = h('button', { type: 'button', class: 'button small', 'aria-label': `Reveal version ${version.id}`, onclick: () => attempt(toggle) }, 'Reveal');
+    const show = h('button', { type: 'button', class: 'button small', 'aria-label': `Reveal version ${version.id}`, 'aria-expanded': 'false', onclick: () => attempt(toggle) }, 'Reveal');
 
     async function toggle() {
       if (value.hasChildNodes()) {
         value.replaceChildren();
-        show.textContent = 'Reveal';
+        label('Reveal', false);
 
         return;
       }
 
       const revealed = await ask('reveal', { ...about, ...protection.fields(), version: version.id });
-      value.replaceChildren(h('pre', { class: 'value', translate: 'no' }, revealed.value === '' ? '(blank)' : revealed.value));
-      show.textContent = 'Hide';
+      value.replaceChildren(valueBox(revealed.value));
+      label('Hide', true);
+    }
+
+    function label(verb, expanded) {
+      show.textContent = verb;
+      show.setAttribute('aria-label', `${verb} version ${version.id}`);
+      show.setAttribute('aria-expanded', expanded);
     }
 
     return h('li', {},
@@ -201,7 +273,7 @@ export function openCell(project, key, environment, refresh) {
           h('p', {}, version.changed_at ? when(version.changed_at) : `Version ${version.id}`, current && h('span', { class: 'quiet' }, ' (current)')),
           version.changed_by && h('p', { class: 'quiet' }, version.changed_by)),
         version.readable
-          ? !current && h('div', { class: 'actions' }, show, h('button', { type: 'button', class: 'button small', 'aria-label': `Restore version ${version.id}`, onclick: () => attempt(() => restore(version.id)) }, 'Restore'))
+          ? !current && h('div', { class: 'actions' }, show, h('button', { type: 'button', class: 'button small', 'aria-label': `Restore version ${version.id}`, onclick: () => change(() => restore(version.id), 'Restore it anyway') }, 'Restore'))
           : h('p', { class: 'quiet' }, "Can't open")),
       value);
   }
@@ -211,7 +283,7 @@ export function openCell(project, key, environment, refresh) {
     const sure = h('div', { class: 'stack' },
       h('p', {}, `Delete ${key.name} from ${name}? ${warning}`),
       h('div', { class: 'actions' },
-        h('button', { type: 'button', class: 'button small danger', onclick: () => attempt(erase) }, 'Delete it'),
+        h('button', { type: 'button', class: 'button small danger', onclick: () => change(erase, 'Delete it anyway') }, 'Delete it'),
         h('button', { type: 'button', class: 'button small', onclick: () => remove.replaceChildren(start) }, 'Keep it')));
 
     remove.replaceChildren(...(possible ? [start] : []));
@@ -233,7 +305,7 @@ export function openNew(project, chosen, refresh) {
   picker.value = project.environments.find((environment) => environment.name === chosen && !environment.locked)?.name
     ?? project.environments.find((environment) => !environment.locked)?.name ?? '';
 
-  open('Add a key', null, h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(save, { problem, protection, scope: dialog }); } },
+  const sheet = open('Add a key', null, h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(save, { sheet, problem, protection, saving: true }); } },
     h('div', { class: 'field' }, h('label', { for: 'name' }, 'Name'), name),
     h('div', { class: 'field' }, h('label', { for: 'environment' }, 'Environment'), h('div', { class: 'picker always' }, picker, icon('chevron-down'))),
     guarded,
@@ -268,7 +340,7 @@ export function openNew(project, chosen, refresh) {
       rule: { plain: plain.input.checked, optional: optional.input.checked, only: [] },
     });
 
-    dialog.close();
+    close();
     announce(project, `Added ${key} to ${picker.value}.`, answer);
     refresh();
   }
@@ -284,7 +356,7 @@ export function openKey(project, key, refresh) {
   const forgetProblem = problemBox();
   const remove = h('div', { class: 'part' });
   const start = h('button', { type: 'button', class: 'button small with-icon danger', onclick: () => { remove.replaceChildren(sure); typed.focus(); } }, icon('trash'), 'Delete it everywhere');
-  const sure = h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(forget, { problem: forgetProblem, scope: dialog }); } },
+  const sure = h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(forget, { sheet, problem: forgetProblem, saving: true }); } },
     h('div', { class: 'field' },
       h('label', { for: 'everywhere' }, `This deletes ${key.name} from every environment and from keep.json. Type its name to continue.`),
       typed),
@@ -293,8 +365,9 @@ export function openKey(project, key, refresh) {
       h('button', { type: 'submit', class: 'button small danger' }, 'Delete it everywhere'),
       h('button', { type: 'button', class: 'button small', onclick: () => remove.replaceChildren(start) }, 'Keep it')));
 
-  open(key.name, key.listed ? 'In every environment' : "keep.json doesn't list this key. Save to add it.",
-    h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(save, { problem, scope: dialog }); } },
+  const changed = h('button', { type: 'button', class: 'button small', onclick: () => run(() => reopen(refresh, key.name, (project, key) => openKey(project, key, refresh)), { sheet, problem }) }, 'Show the new settings');
+  const sheet = open(key.name, key.listed ? 'In every environment' : "keep.json doesn't list this key. Save to add it.",
+    h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(save, { sheet, problem, changed, saving: true }); } },
       plain.element,
       optional.element,
       h('fieldset', {},
@@ -312,9 +385,10 @@ export function openKey(project, key, refresh) {
       plain: plain.input.checked,
       optional: optional.input.checked,
       only: project.environments.filter((_, index) => only[index].input.checked).map((environment) => environment.name),
+      was: key.listed ? { plain: key.plain, optional: key.optional, only: key.only } : null,
     });
 
-    dialog.close();
+    close();
     announce(project, `Saved ${key.name}.`, answer);
     refresh();
   }
@@ -322,7 +396,7 @@ export function openKey(project, key, refresh) {
   async function forget() {
     const answer = await ask('forget', { key: key.name, confirm: typed.value });
 
-    dialog.close();
+    close();
     announce(project, answer.locked.length === 0
       ? `Deleted ${key.name} everywhere.`
       : `Deleted ${key.name}, except from ${sentence.format(answer.locked)}, which you can't open.`, answer);
@@ -330,25 +404,50 @@ export function openKey(project, key, refresh) {
   }
 }
 
-/** Does one thing at a time, and shows why if it doesn't work. */
-async function run(work, { problem, protection = null, scope, latest = null }) {
-  if (scope.dataset.busy) {
+/**
+ * Does one thing at a time in a sheet, and shows why if it doesn't work.
+ *
+ * @param saving   nothing in the sheet can change until there is an answer
+ * @param changed  a button to offer if someone else made a change first
+ */
+async function run(work, { sheet, problem, protection = null, changed = null, saving = false }) {
+  if (sheet.dataset.busy) {
     return;
   }
 
-  scope.dataset.busy = 'true';
+  const focused = document.activeElement;
+  let refusal = null;
+
   problem.hide();
+  sheet.dataset.busy = 'true';
+  sheet.inert = saving;
 
   try {
     await work();
-  } catch (refusal) {
-    if (refusal.reason === 'confirm' && protection?.input) {
-      protection.input.focus();
-    }
+  } catch (error) {
+    refusal = error;
+  }
 
-    problem.show(refusal.message, refusal.reason === 'changed' && latest && h('button', { type: 'button', class: 'button small', onclick: latest }, 'Show what changed'));
-  } finally {
-    delete scope.dataset.busy;
+  delete sheet.dataset.busy;
+  sheet.inert = false;
+
+  if (refusal === null) {
+    return;
+  }
+
+  // Browsers can close a panel without asking.
+  if (saving && !sheet.isConnected) {
+    toast(refusal.message, { stay: true, failed: true });
+
+    return;
+  }
+
+  problem.show(refusal.message, refusal.reason === 'changed' ? changed : null);
+
+  if (saving) {
+    (refusal.reason === 'confirm' && protection?.input ? protection.input : focused).focus();
+  } else if (refusal.reason === 'confirm') {
+    protection?.input?.focus();
   }
 }
 
@@ -357,6 +456,10 @@ function announce(project, message, answer) {
   const notes = [answer.note, (answer.project_changed || project.store === 'sops') && commit].filter(Boolean);
 
   toast(message, { note: notes.join(' ') || null, stay: notes.length > 0 });
+}
+
+function valueBox(value) {
+  return h('pre', { class: 'value', translate: 'no' }, value === '' ? '(blank)' : value);
 }
 
 function problemBox() {
@@ -432,18 +535,12 @@ function valueEditor(placeholder) {
 
   return {
     input,
-    hide() {
-      saved = input.value = '';
-      revealed = windows = input.readOnly = false;
-      input.placeholder = placeholder;
-      update();
-    },
     element: h('div', { class: 'stack tight' }, input, hint, blank.element),
     changed,
     show(value) {
-      // A text box turns every kind of line break into \n, so remember which kind this value uses.
-      windows = value.includes('\r\n');
-      saved = value.replaceAll('\r\n', '\n');
+      // A text box turns every kind of line break into \n, so remember which kind this value uses. It can't keep a mix.
+      windows = value.includes('\r\n') && !/(^|[^\r])\n/.test(value);
+      saved = windows ? value.replaceAll('\r\n', '\n') : value;
       input.value = saved;
       revealed = true;
       update();

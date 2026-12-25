@@ -21,21 +21,43 @@ export class Refusal extends Error {
   }
 }
 
+async function reach(request) {
+  try {
+    return await request();
+  } catch {
+    throw new Refusal(0, { message: 'Keep has stopped. Run keep ui again, and open the new address.', reason: 'stopped' });
+  }
+}
+
+/**
+ * After Keep stops, another program can get the same port. So before this page sends the token or a
+ * value, whoever answers has to prove that it already knows the token.
+ */
+async function isSameKeep() {
+  const nonce = crypto.randomUUID();
+  const response = await fetch('/hello', { headers: { 'X-Keep-Nonce': nonce } });
+  const bytes = (text) => new TextEncoder().encode(text);
+  const key = await crypto.subtle.importKey('raw', bytes(token), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const proof = new Uint8Array(await crypto.subtle.sign('HMAC', key, bytes(`keep-ui:${nonce}`)));
+
+  return await response.text() === Array.from(proof, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 /** Asks Keep to do something. */
 export async function ask(action, fields = {}) {
-  let response;
+  if (token === '' || !await reach(isSameKeep)) {
+    throw new Refusal(401, { message: 'This page no longer has access. Open the address in your terminal again.', reason: 'token' });
+  }
 
-  try {
-    response = await fetch(`/api/${action}`, {
+  const [response, answer] = await reach(async () => {
+    const response = await fetch(`/api/${action}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Keep-Token': token },
       body: JSON.stringify(fields),
     });
-  } catch {
-    throw new Refusal(0, { message: 'Keep has stopped. Run keep ui again, and open the new address.', reason: 'stopped' });
-  }
 
-  const answer = await response.json();
+    return [response, await response.json()];
+  });
 
   if (!response.ok) {
     throw new Refusal(response.status, answer);
@@ -101,10 +123,10 @@ export function when(iso) {
 let toastTimer;
 
 /** Says what happened. A message with something to do stays until it is closed. */
-export function toast(message, { note = null, stay = false } = {}) {
+export function toast(message, { note = null, stay = false, failed = false } = {}) {
   clearToast();
   document.getElementById('toast').append(h('div', { class: 'toast-body' },
-    icon('check'),
+    icon(failed ? 'exclamation-circle' : 'check'),
     h('div', {}, h('p', {}, message), note && h('p', { class: 'quiet' }, note)),
     h('button', { type: 'button', class: 'button icon-only small ghost', 'aria-label': 'Close message', onclick: clearToast }, icon('x-mark')),
   ));

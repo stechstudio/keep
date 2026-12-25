@@ -472,6 +472,12 @@ thead th:first-child {
   padding: 1rem 1.25rem 2rem;
 }
 
+/* A save usually takes no time, so only dim the panel if it does. */
+.sheet[inert] {
+  opacity: 0.6;
+  transition: opacity 150ms 200ms;
+}
+
 .sheet-head {
   display: flex;
   justify-content: space-between;

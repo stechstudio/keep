@@ -7,19 +7,32 @@ const picker = document.getElementById('picker');
 const missingOnly = document.getElementById('missing');
 
 let project = null;
+let refreshes = 0;
 
 const LABELS = { set: 'Set', missing: 'Missing', unset: 'Not set', locked: 'Locked' };
 const ICONS = { set: 'check', inherited: 'arrow-turn-down-right', missing: 'exclamation-circle', locked: 'lock-closed' };
 
+/** Reads everything again. Gives back the project, or null if that didn't work. */
 async function refresh() {
+  const turn = ++refreshes;
+
   main.setAttribute('aria-busy', 'true');
 
   try {
-    project = await ask('overview');
-    show();
+    const latest = await ask('overview');
+
+    // An answer that was overtaken by a newer one would bring back old states.
+    if (turn === refreshes) {
+      project = latest;
+      show();
+    }
+
+    return latest;
   } catch (problem) {
     document.getElementById('tools').hidden = true;
     main.replaceChildren(h('p', { class: 'empty', role: 'alert' }, problem.message));
+
+    return null;
   } finally {
     main.removeAttribute('aria-busy');
   }
@@ -142,9 +155,15 @@ function moveFocus(event) {
   }
 
   const rows = event.currentTarget.tBodies[0].rows;
-  const next = rows[cell.parentElement.sectionRowIndex + step[0]]?.cells[cell.cellIndex + step[1]];
+  const row = rows[cell.parentElement.sectionRowIndex + step[0]];
+  let next = row?.cells[cell.cellIndex + step[1]];
 
-  if (next?.offsetParent) {
+  // A phone shows one environment, so step over the others.
+  while (next && !next.offsetParent) {
+    next = row.cells[next.cellIndex + (step[1] || 1)];
+  }
+
+  if (next) {
     event.preventDefault();
     next.querySelector('button').focus();
   }
