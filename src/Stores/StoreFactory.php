@@ -15,6 +15,6 @@ interface StoreFactory
     /** The account this machine's default login belongs to, or null if nobody is signed in. */
     public function accountId(string $app, string $region): ?string;
 
-    /** What to run before the stores can work, or null if nothing is missing. */
-    public function needs(): ?string;
+    /** What to run before this store can work, or null if nothing is missing. */
+    public function needs(string $store): ?string;
 }

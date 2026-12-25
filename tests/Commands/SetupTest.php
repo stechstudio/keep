@@ -37,7 +37,6 @@ describe('init', function () {
         ['--store=aws-ssm --region=us-east-1', '--app'],
         ['--app=acme --region=us-east-1', '--store'],
         ['--app=acme --store=aws-ssm', '--region'],
-        ['--app=acme --store=sops', 'not available yet'],
         ['--app=acme --store=vault --region=us-east-1', 'aws-secrets-manager'],
         ['--app=aws-thing --store=aws-ssm --region=us-east-1', 'aws-thing'],
         ['--app=acme --store=aws-ssm --region=us-east-1 --environments=Prod!', 'Prod!'],

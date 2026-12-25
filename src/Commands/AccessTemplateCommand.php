@@ -21,6 +21,11 @@ final class AccessTemplateCommand extends Command
     protected function handle(): int
     {
         $project = $this->keep->project();
+
+        if ($project->store === 'sops') {
+            throw new CommandFailed('This project uses SOPS, so there is nothing to set up in AWS. Share an environment with keep grant.');
+        }
+
         $all = AccessTemplate::forProject($project);
         $region = $this->input->getOption('region');
         $account = $this->input->getOption('account');

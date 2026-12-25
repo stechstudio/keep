@@ -33,7 +33,7 @@ final class MemoryStores implements StoreFactory
         return $this->account;
     }
 
-    public function needs(): ?string
+    public function needs(string $store): ?string
     {
         return $this->needs;
     }

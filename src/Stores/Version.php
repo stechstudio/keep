@@ -11,7 +11,7 @@ final readonly class Version
 {
     public function __construct(
         public string $id,
-        public string $value,
+        public ?string $value,
         public ?DateTimeImmutable $changedAt = null,
         public ?string $changedBy = null,
     ) {}

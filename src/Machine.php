@@ -9,8 +9,10 @@ use STS\Keep\Exceptions\InvalidProject;
 /** Which login opens each environment on this machine. Lives outside the project and never holds a secret. */
 final readonly class Machine
 {
-    /** @param array<string, string> $profiles */
-    private function __construct(private array $profiles) {}
+    private const SETTINGS = ['aws_profile', 'key_command', 'key_file'];
+
+    /** @param array<string, array<string, string>> $logins */
+    private function __construct(private array $logins) {}
 
     public static function path(string $app): string
     {
@@ -34,30 +36,33 @@ final readonly class Machine
             throw new InvalidProject("[{$path}] must hold a JSON object with a list of logins.");
         }
 
-        $profiles = [];
-
         foreach ($logins as $environment => $login) {
-            $profile = is_array($login) ? $login['aws_profile'] ?? null : null;
-
-            if (! is_string($profile)) {
-                throw new InvalidProject("[{$path}] needs an aws_profile for [{$environment}].");
+            if (! is_array($login) || $login === []
+                || array_diff(array_keys($login), self::SETTINGS) !== []
+                || array_filter($login, is_string(...)) !== $login) {
+                throw new InvalidProject("[{$path}] needs an aws_profile, a key_file or a key_command for [{$environment}].");
             }
-
-            $profiles[(string) $environment] = $profile;
         }
 
-        return new self($profiles);
+        return new self($logins);
+    }
+
+    /** @return array<string, string> the environment's own login, or its parent's, or the default one */
+    public function loginFor(EnvironmentDefinition $environment): array
+    {
+        return $this->logins[$environment->name]
+            ?? $this->logins[$environment->parent ?? '']
+            ?? $this->logins['default']
+            ?? [];
     }
 
     public function profileFor(EnvironmentDefinition $environment): ?string
     {
-        return $this->profiles[$environment->name]
-            ?? $this->profiles[$environment->parent ?? '']
-            ?? $this->defaultProfile();
+        return $this->loginFor($environment)['aws_profile'] ?? null;
     }
 
     public function defaultProfile(): ?string
     {
-        return $this->profiles['default'] ?? null;
+        return $this->logins['default']['aws_profile'] ?? null;
     }
 }

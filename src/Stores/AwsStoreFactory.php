@@ -38,7 +38,7 @@ final class AwsStoreFactory implements StoreFactory
         }
     }
 
-    public function needs(): ?string
+    public function needs(string $store): ?string
     {
         return class_exists(Sdk::class) ? null : 'composer require aws/aws-sdk-php';
     }

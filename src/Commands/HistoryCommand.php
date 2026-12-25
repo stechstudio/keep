@@ -40,7 +40,7 @@ final class HistoryCommand extends Command
 
         $this->table(['Version', 'Value', 'Changed', 'By'], array_map(fn (Version $version) => [
             $version->id,
-            $this->display($key, $version->value),
+            $version->value === null ? "(can't open)" : $this->display($key, $version->value),
             $version->changedAt?->format('Y-m-d H:i T') ?? '',
             $version->changedBy ?? '',
         ], $history));

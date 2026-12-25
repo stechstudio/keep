@@ -33,6 +33,11 @@ jobs:
           extensions: mbstring, pcntl
           coverage: none
       - run: composer update --prefer-stable --no-interaction --no-progress ${{ matrix.dependencies == 'lowest' && '--prefer-lowest' || '' }}
+      - name: Install sops and age
+        run: |
+          sudo apt-get update && sudo apt-get install --yes age
+          bin/keep sops:install
+          sudo cp ~/.local/share/keep/sops-* /usr/local/bin/sops
       - run: vendor/bin/pest --ci
 
   install:
@@ -42,7 +47,7 @@ jobs:
       fail-fast: false
       matrix:
         laravel: [ '12', '13' ]
-        store: [ aws-ssm, aws-secrets-manager ]
+        store: [ aws-ssm, aws-secrets-manager, sops ]
     services:
       moto:
         image: motoserver/moto:5.2.7
@@ -53,6 +58,8 @@ jobs:
         with:
           php-version: '8.4'
           coverage: none
+      - if: matrix.store == 'sops'
+        run: sudo apt-get update && sudo apt-get install --yes age
       - run: tests/install.sh ${{ matrix.laravel }} ${{ matrix.store }}
 
   style:

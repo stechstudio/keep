@@ -51,6 +51,11 @@ final class MemoryStore implements Store
         unset($this->versions[$key]);
     }
 
+    public function deleteWarning(): string
+    {
+        return 'Gone for good.';
+    }
+
     public function history(string $key): array
     {
         $this->open();

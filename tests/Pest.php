@@ -2,6 +2,32 @@
 
 declare(strict_types=1);
 
+// Keep the tests away from this machine's own logins, keys and settings.
+$unset = [
+    'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'KEEP_ENV', 'LARAVEL_CLOUD_TOKEN',
+    'SOPS_AGE_KEY', 'SOPS_AGE_KEY_FILE', 'SOPS_AGE_KEY_CMD', 'SOPS_AGE_RECIPIENTS',
+];
+array_map(fn (string $name) => setVariable($name, null), $unset);
+setVariable('HOME', temporaryDirectory());
+setVariable('GIT_CONFIG_GLOBAL', '/dev/null');
+setVariable('GIT_CONFIG_NOSYSTEM', '1');
+setVariable('GIT_AUTHOR_NAME', 'Tester');
+setVariable('GIT_AUTHOR_EMAIL', 'tester@example.com');
+setVariable('GIT_COMMITTER_NAME', 'Tester');
+setVariable('GIT_COMMITTER_EMAIL', 'tester@example.com');
+
+/** Sets an environment variable for this process and the programs it starts, or removes it. */
+function setVariable(string $name, ?string $value): void
+{
+    putenv($value === null ? $name : "{$name}={$value}");
+
+    if ($value === null) {
+        unset($_SERVER[$name], $_ENV[$name]);
+    } else {
+        $_SERVER[$name] = $value;
+    }
+}
+
 /** A new empty folder that is removed when the test run ends. */
 function temporaryDirectory(): string
 {

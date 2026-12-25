@@ -70,6 +70,11 @@ final class SecretsManager extends AwsStore
         $this->existing($key, fn () => $this->call('DeleteSecret', ['SecretId' => $this->path($key), 'RecoveryWindowInDays' => 30]));
     }
 
+    public function deleteWarning(): string
+    {
+        return 'AWS keeps a deleted value for 30 days. Until then, setting the key again also brings back its history.';
+    }
+
     public function history(string $key): array
     {
         return $this->existing($key, function () use ($key) {

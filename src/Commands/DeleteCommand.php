@@ -29,7 +29,7 @@ final class DeleteCommand extends Command
 
         $environment = $this->environment();
 
-        $this->note("Deleting also removes the earlier values, so keep restore can't bring it back.");
+        $this->note($environment->deleteWarning());
         $this->confirmProtected($environment, "delete [{$key}]");
 
         $environment->delete($key);
@@ -41,7 +41,7 @@ final class DeleteCommand extends Command
 
     private function deleteEverywhere(string $key): int
     {
-        $this->note("Deleting also removes the earlier values, so keep restore can't bring it back.");
+        $this->note($this->keep->environments()[0]->deleteWarning());
         $this->confirmByTyping($key, "This deletes [{$key}] from every environment", 'continue');
 
         $locked = $this->keep->deleteEverywhere($key);

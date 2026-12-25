@@ -8,13 +8,14 @@ use Laravel\Prompts\Prompt;
 use STS\Keep\Application;
 use STS\Keep\Keep;
 use STS\Keep\Project;
+use STS\Keep\Stores\StoreFactory;
 use Symfony\Component\Console\Input\StringInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\ConsoleSectionOutput;
 use Symfony\Component\Console\Output\OutputInterface;
 
-/** Runs commands the way bin/keep does, against stores in memory. */
+/** Runs commands the way bin/keep does, against stores in memory unless given others. */
 final class Console
 {
     public MemoryStores $stores;
@@ -23,7 +24,7 @@ final class Console
 
     public string $err = '';
 
-    public function __construct(public string $directory)
+    public function __construct(public string $directory, private readonly ?StoreFactory $factory = null)
     {
         $this->stores = new MemoryStores;
     }
@@ -63,7 +64,7 @@ final class Console
             }
         };
 
-        $application = new Application(new Keep($this->directory, $this->stores));
+        $application = new Application(new Keep($this->directory, $this->factory ?? $this->stores));
         $application->setAutoExit(false);
         $code = $application->run($input, $output);
 

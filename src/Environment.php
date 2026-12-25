@@ -10,7 +10,9 @@ use STS\Keep\Exceptions\Locked;
 use STS\Keep\Exceptions\LoginExpired;
 use STS\Keep\Exceptions\MissingKeys;
 use STS\Keep\Exceptions\NotDeployable;
+use STS\Keep\Exceptions\StoreFailed;
 use STS\Keep\Exceptions\UnwritableValue;
+use STS\Keep\Stores\Shareable;
 use STS\Keep\Stores\Store;
 use STS\Keep\Stores\StoreFactory;
 use STS\Keep\Stores\Version;
@@ -166,6 +168,12 @@ final class Environment
         return $note;
     }
 
+    /** What a person should know before they delete a value. */
+    public function deleteWarning(): string
+    {
+        return $this->store()->deleteWarning();
+    }
+
     public function delete(string $key): void
     {
         if (! $this->deleteOwn($key)) {
@@ -200,11 +208,27 @@ final class Environment
     {
         foreach ($this->history($key) as $earlier) {
             if ($earlier->id === $version) {
-                return $this->set($key, $earlier->value);
+                return $this->set($key, $earlier->value ?? throw new Locked("This machine can't open version [{$version}] of [{$key}]."));
             }
         }
 
         throw new KeyNotFound("[{$key}] has no version [{$version}] in [{$this->name()}]. Run keep history to see them.");
+    }
+
+    /** Whether Keep itself holds the list of who can open this. */
+    public function shareable(): bool
+    {
+        return $this->store() instanceof Shareable;
+    }
+
+    /** Who can open this environment, for stores where Keep holds that list. */
+    public function access(): Shareable
+    {
+        $store = $this->store();
+
+        return $store instanceof Shareable
+            ? $store
+            : throw new StoreFailed('AWS decides who can open an environment in this project. Run keep access:template, then give each person a policy from it.');
     }
 
     private function notHere(string $key): KeyNotFound

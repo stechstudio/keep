@@ -32,6 +32,18 @@ it('falls back from the environment to its parent to the default login', functio
         ->and($machine->defaultProfile())->toBe('acme-dev');
 });
 
+it('reads where a SOPS key is', function () {
+    writeLogins($this->config, (string) json_encode(['logins' => [
+        'default' => ['key_file' => '~/keys/dev.txt'],
+        'production' => ['key_command' => 'op read op://vault/key'],
+    ]]));
+    $machine = Machine::load('acme');
+
+    expect($machine->loginFor($this->project->environment('local')))->toBe(['key_file' => '~/keys/dev.txt'])
+        ->and($machine->loginFor($this->project->environment('production-us')))->toBe(['key_command' => 'op read op://vault/key'])
+        ->and($machine->profileFor($this->project->environment('local')))->toBeNull();
+});
+
 it('uses no named login without a file', function () {
     $machine = Machine::load('acme');
 
@@ -49,5 +61,5 @@ it('says which file is broken', function (string $json) {
     writeLogins($this->config, $json);
 
     Machine::load('acme');
-})->with(['{', '{"logins": "x"}', '{"logins": {"default": "acme-dev"}}', '{"logins": {"default": {"aws_profile": 5}}}'])
+})->with(['{', '{"logins": "x"}', '{"logins": {"default": "acme-dev"}}', '{"logins": {"default": {"aws_profile": 5}}}', '{"logins": {"default": {"key": "AGE-SECRET-KEY-1"}}}', '{"logins": {"default": {}}}'])
     ->throws(InvalidProject::class, 'keep/acme.json');

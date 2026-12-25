@@ -16,6 +16,9 @@ final class Application extends Console
         $this->addCommands([
             new Commands\InitCommand($keep),
             new Commands\AccessTemplateCommand($keep),
+            new Commands\InstallSopsCommand($keep),
+            new Commands\GrantCommand($keep),
+            new Commands\RevokeCommand($keep),
             new Commands\DoctorCommand($keep),
             new Commands\SetCommand($keep),
             new Commands\GetCommand($keep),

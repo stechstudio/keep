@@ -31,10 +31,15 @@ final class DoctorCommand extends Command
         }
 
         if ($this->input->getOption('json')) {
-            $this->json((object) $results);
+            $this->json((object) array_map(
+                fn (array $result) => isset($result['people']) ? array_replace($result, ['people' => (object) $result['people']]) : $result,
+                $results,
+            ));
         } else {
-            $this->table(['Environment', 'Access'], array_map(
-                fn (string $name, array $result) => [$name, $result['access']],
+            $sops = $this->keep->project()->store === 'sops';
+
+            $this->table(['Environment', 'Access', ...$sops ? ['People'] : []], array_map(
+                fn (string $name, array $result) => [$name, $result['access'], ...$sops ? [$this->names($result['people'] ?? [])] : []],
                 array_keys($results),
                 $results,
             ));
@@ -44,14 +49,44 @@ final class DoctorCommand extends Command
             }
 
             $path = Machine::path($this->keep->project()->app);
-            $this->note(is_file($path) ? "Logins come from {$path}." : "Every environment uses your normal login. Choose others in {$path}.");
+            $this->note(match (true) {
+                is_file($path) => "Logins come from {$path}.",
+                $sops => "Every environment uses the age key in SOPS's usual place. Choose others in {$path}.",
+                default => "Every environment uses your normal login. Choose others in {$path}.",
+            });
         }
 
         return array_filter(array_column($results, 'reason')) === [] ? self::SUCCESS : self::FAILURE;
     }
 
-    /** @return array{access: string, reason?: string} */
+    /** @return array{access: string, people?: array<string, ?string>, reason?: string} */
     private function examine(Environment $environment): array
+    {
+        $result = $this->open($environment);
+
+        if ($result['access'] === 'error' || ! $environment->shareable()) {
+            return $result;
+        }
+
+        $result['people'] = $environment->access()->people();
+        $outdated = $environment->access()->outdated();
+
+        if ($outdated !== [] && $result['people'] !== []) {
+            $result['reason'] = trim(($result['reason'] ?? '')."\n".'These values in ['.$environment->name().'] are encrypted for other people than the list shows: '.implode(', ', $outdated)
+                .'. That can happen after a merge. Check the list of people, then have someone who can open them run: vendor/bin/keep grant '.$environment->name().' '.array_key_first($result['people']));
+        }
+
+        return $result;
+    }
+
+    /** @param array<string, ?string> $people */
+    private function names(array $people): string
+    {
+        return implode("\n", array_map(fn (string $key, ?string $name) => $name ?? $key, array_keys($people), $people));
+    }
+
+    /** @return array{access: string, reason?: string} */
+    private function open(Environment $environment): array
     {
         try {
             $environment->ensureOpen();

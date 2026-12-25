@@ -2,6 +2,7 @@
 # Installs Keep in a new Laravel app and deploys it the way the quick start says.
 #
 # Usage: KEEP_AWS_ENDPOINT=http://127.0.0.1:5055 tests/install.sh <laravel version> [store]
+# The stores are aws-ssm, aws-secrets-manager and sops. SOPS needs age-keygen instead of an endpoint.
 # The endpoint must be a local stand-in for AWS, such as moto. This never talks to AWS itself.
 set -euo pipefail
 
@@ -11,9 +12,14 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 app="acme-$RANDOM$RANDOM"
 
-export AWS_ENDPOINT_URL=${KEEP_AWS_ENDPOINT:?Set KEEP_AWS_ENDPOINT to a local stand-in for AWS}
-export AWS_ACCESS_KEY_ID=fake AWS_SECRET_ACCESS_KEY=fake XDG_CONFIG_HOME="$work/config"
-export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
+export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data"
+unset SOPS_AGE_KEY SOPS_AGE_KEY_FILE
+
+if [ "$store" != sops ]; then
+    export AWS_ENDPOINT_URL=${KEEP_AWS_ENDPOINT:?Set KEEP_AWS_ENDPOINT to a local stand-in for AWS}
+    export AWS_ACCESS_KEY_ID=fake AWS_SECRET_ACCESS_KEY=fake
+    export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
+fi
 
 fail() { echo "FAILED: $*" >&2; exit 1; }
 
@@ -21,18 +27,29 @@ echo "Laravel $laravel with $store in $work"
 composer create-project "laravel/laravel:^$laravel" "$work/app" --no-interaction --quiet
 cd "$work/app"
 composer config repositories.keep "{\"type\": \"path\", \"url\": \"$root\", \"options\": {\"symlink\": false}}"
-composer require "stechstudio/keep:@dev" aws/aws-sdk-php --no-interaction --quiet
+composer require "stechstudio/keep:@dev" --no-interaction --quiet
 php artisan --version
 
 keep=vendor/bin/keep
-$keep init --app="$app" --store="$store" --region=us-east-1
-grep -q '"account": "123456789012"' keep.json || fail "init did not find the account"
 
-$keep access:template > template.json
-php -r 'require "vendor/autoload.php";
-    (new Aws\CloudFormation\CloudFormationClient(["region" => "us-east-1"]))->createStack([
-        "StackName" => $argv[1], "TemplateBody" => file_get_contents("template.json"), "Capabilities" => ["CAPABILITY_NAMED_IAM"],
-    ]);' "keep-$app"
+if [ "$store" = sops ]; then
+    git init --quiet
+    $keep sops:install
+    mkdir -p "$XDG_CONFIG_HOME/sops/age"
+    age-keygen -o "$XDG_CONFIG_HOME/sops/age/keys.txt"
+    $keep init --app="$app" --store=sops
+    git check-ignore .keep/.sops.yaml && fail "git ignores .keep"
+else
+    composer require aws/aws-sdk-php --no-interaction --quiet
+    $keep init --app="$app" --store="$store" --region=us-east-1
+    grep -q '"account": "123456789012"' keep.json || fail "init did not find the account"
+
+    $keep access:template > template.json
+    php -r 'require "vendor/autoload.php";
+        (new Aws\CloudFormation\CloudFormationClient(["region" => "us-east-1"]))->createStack([
+            "StackName" => $argv[1], "TemplateBody" => file_get_contents("template.json"), "Capabilities" => ["CAPABILITY_NAMED_IAM"],
+        ]);' "keep-$app"
+fi
 
 $keep doctor
 $keep import .env --env=production --keep-blank --yes

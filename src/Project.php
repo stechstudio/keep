@@ -13,7 +13,7 @@ final class Project
 {
     public const FILE = 'keep.json';
 
-    public const STORES = ['aws-ssm', 'aws-secrets-manager'];
+    public const STORES = ['aws-ssm', 'aws-secrets-manager', 'sops'];
 
     /** @var array<string, EnvironmentDefinition> */
     private array $environments = [];

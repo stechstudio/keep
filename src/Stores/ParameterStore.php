@@ -71,6 +71,11 @@ final class ParameterStore extends AwsStore
         $this->for($key, fn () => $this->call('DeleteParameter', ['Name' => $this->path($key)]));
     }
 
+    public function deleteWarning(): string
+    {
+        return "Deleting also removes the earlier values, so keep restore can't bring it back.";
+    }
+
     public function history(string $key): array
     {
         return $this->for($key, function () use ($key) {

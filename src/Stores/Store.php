@@ -31,6 +31,9 @@ interface Store
     /** @throws KeyNotFound */
     public function delete(string $key): void;
 
+    /** What a person should know before they delete a value. */
+    public function deleteWarning(): string;
+
     /**
      * @return non-empty-list<Version> newest first
      *
