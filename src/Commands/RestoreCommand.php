@@ -12,7 +12,7 @@ final class RestoreCommand extends Command
 {
     protected function configure(): void
     {
-        $this->addArgument('key', InputArgument::REQUIRED, 'The key to restore')
+        $this->addKeyArgument('The key to restore')
             ->addArgument('to', InputArgument::REQUIRED, 'The version to bring back, from keep history')
             ->addEnvironmentOption()
             ->addYesOption();

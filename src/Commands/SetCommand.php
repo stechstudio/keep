@@ -17,14 +17,14 @@ final class SetCommand extends Command
 {
     protected function configure(): void
     {
-        $this->addArgument('key', InputArgument::REQUIRED, 'The key to set')
+        $this->addKeyArgument('The key to set')
             ->addArgument('value', InputArgument::OPTIONAL, 'Not accepted, because your shell would save it in its history')
             ->addEnvironmentOption()
             ->addYesOption()
             ->addOption('blank', null, InputOption::VALUE_NONE, 'Set an empty value')
             ->addOption('plain', null, InputOption::VALUE_NONE, "The value isn't a secret, so show it")
             ->addOption('optional', null, InputOption::VALUE_NONE, "Don't stop a deploy when the key has no value")
-            ->addOption('only', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Expect the key only in this environment. Repeat it for more');
+            ->addOption('only', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Expect the key only in this environment. Repeat it for more', suggestedValues: $this->environmentNames());
     }
 
     protected function handle(): int

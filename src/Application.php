@@ -9,7 +9,7 @@ use Symfony\Component\Console\Application as Console;
 
 final class Application extends Console
 {
-    public function __construct(Keep $keep)
+    public function __construct(private readonly Keep $keep)
     {
         parent::__construct('Keep', InstalledVersions::getPrettyVersion('stechstudio/keep') ?? 'dev');
 
@@ -34,6 +34,13 @@ final class Application extends Console
             new Commands\PushCommand($keep),
             new Commands\RunCommand($keep),
             new Commands\ImportCommand($keep),
+            new Shell\ShellCommand($keep),
         ]);
+    }
+
+    /** Adds the commands that only exist inside keep shell. */
+    public function addShellCommands(): void
+    {
+        $this->addCommands([new Shell\UseCommand($this->keep)]);
     }
 }

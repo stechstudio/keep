@@ -1,0 +1,119 @@
+<?php
+
+use STS\Keep\Shell\Completer;
+use STS\Keep\Tests\Support\Console;
+
+beforeEach(function () {
+    $this->console = new Console(projectDirectory(['keys' => ['DB_HOST' => (object) [], 'DB_PASSWORD' => (object) [], 'MAIL_FROM' => (object) []]]));
+    $this->store = fn (string $environment) => $this->console->stores->store($environment);
+    $this->shell = fn (array $lines, string $options = '--env=local', array $keys = []) => $this->console->run("shell {$options}", stdin: implode("\n", $lines)."\n", keys: $keys);
+});
+
+afterEach(function () {
+    expect(getenv('KEEP_ENV'))->toBeFalse();
+});
+
+describe('a session', function () {
+    it('uses the chosen environment for every command', function () {
+        ($this->store)('local')->set('DB_HOST', 'one');
+        ($this->store)('staging')->set('DB_HOST', 'two');
+
+        expect(($this->shell)(['get DB_HOST --reveal', 'use staging', 'get DB_HOST --reveal', 'get DB_HOST --env=local --reveal']))->toBe(0)
+            ->and($this->console->out)->toBe("one\ntwo\none\n");
+    });
+
+    it('asks which environment to start with', function () {
+        ($this->store)('local')->set('DB_HOST', 'one');
+
+        expect(($this->shell)(['get DB_HOST --reveal'], '', ["\n"]))->toBe(0)
+            ->and($this->console->out)->toBe("one\n");
+    });
+
+    it('takes a value the usual way', function () {
+        ($this->shell)(['set DB_PASSWORD'], keys: [...str_split('hunter2'), "\n"]);
+
+        expect(($this->store)('local')->read())->toBe(['DB_PASSWORD' => 'hunter2']);
+    });
+
+    it('keeps going when something is wrong', function (string $line, string $says) {
+        ($this->store)('local')->set('DB_HOST', 'one');
+
+        expect(($this->shell)([$line, 'get DB_HOST --reveal']))->toBe(0)
+            ->and($this->console->err)->toContain($says)
+            ->and($this->console->out)->toBe("one\n");
+    })->with([
+        'a failing command' => ['get NOPE', 'NOPE'],
+        'an unknown command' => ['frobnicate', 'frobnicate'],
+        'an unknown environment' => ['use nowhere', 'nowhere'],
+        'an unknown option' => ['get DB_HOST --nope', '--nope'],
+        'a shell in the shell' => ['shell', 'already'],
+    ]);
+
+    it('notices a changed keep.json', function () {
+        $this->console->run('set DB_PASSWORD --env=staging', stdin: 'x');
+        ($this->shell)(['set BRAND_NEW --blank', 'delete BRAND_NEW --everywhere --yes', 'set DB_HOST --blank']);
+
+        expect($this->console->project()->keys())->not->toHaveKey('BRAND_NEW');
+    });
+
+    it('stops at exit and ignores blank lines', function (string $exit) {
+        ($this->shell)(['', '   ', $exit, 'set DB_HOST --blank']);
+
+        expect(($this->store)('local')->read())->toBe([]);
+    })->with(['exit', 'quit']);
+
+    it('lists what it can do', function () {
+        ($this->shell)(['help']);
+
+        expect($this->console->out)->toContain('use')->toContain('exit')->toContain('Set a value')->not->toContain('_complete')->not->toContain('Set up Keep');
+    });
+
+    it('explains one command', function () {
+        ($this->shell)(['help set']);
+
+        expect($this->console->out)->toContain('--blank');
+    });
+
+    it('needs someone to type', function () {
+        expect($this->console->run('shell --env=local', stdin: 'status'))->toBe(1)
+            ->and($this->console->err)->toContain('terminal');
+    });
+
+    it('does not start outside a project or in an unknown environment', function () {
+        expect(($this->shell)(['status'], '--env=nowhere'))->toBe(1)
+            ->and($this->console->err)->toContain('nowhere');
+    });
+});
+
+it('completes what you type', function (string $line, array $expected) {
+    $completer = new Completer($this->console->keep());
+
+    expect($completer->complete($line))->toBe($expected);
+})->with([
+    'a command' => ['sta', ['status']],
+    'the environment to use' => ['use prod', ['production', 'production-us', 'production-ca']],
+    'a key' => ['get DB_', ['DB_HOST', 'DB_PASSWORD']],
+    'an option' => ['get DB_HOST --rev', ['--reveal']],
+    'an option value' => ['get DB_HOST --env=st', ['--env=staging']],
+    'an option value after a space' => ['get DB_HOST --env st', ['staging']],
+    'the environments to compare' => ['diff local st', ['staging']],
+    'an environment to copy to' => ['copy DB_HOST --to=lo', ['--to=local']],
+    'nothing' => ['get NOPE', []],
+    'an open quote' => ['get "DB_', []],
+]);
+
+it('completes the file to import', function () {
+    touch($this->console->directory.'/.env.shared');
+
+    expect((new Completer($this->console->keep()))->complete("import {$this->console->directory}/.env.s"))->toBe(["{$this->console->directory}/.env.shared"]);
+});
+
+it('completes nothing in a broken project', function () {
+    file_put_contents($this->console->directory.'/keep.json', '{');
+
+    expect((new Completer($this->console->keep()))->complete('get D'))->toBe([]);
+});
+
+it('offers every key after a space', function () {
+    expect((new Completer($this->console->keep()))->complete('get '))->toBe(['DB_HOST', 'DB_PASSWORD', 'MAIL_FROM']);
+});

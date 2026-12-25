@@ -13,8 +13,8 @@ final class DiffCommand extends Command
 {
     protected function configure(): void
     {
-        $this->addArgument('first', InputArgument::REQUIRED, 'An environment')
-            ->addArgument('second', InputArgument::REQUIRED, 'The environment to compare it with')
+        $this->addArgument('first', InputArgument::REQUIRED, 'An environment', suggestedValues: $this->environmentNames())
+            ->addArgument('second', InputArgument::REQUIRED, 'The environment to compare it with', suggestedValues: $this->environmentNames())
             ->addOption('json', null, InputOption::VALUE_NONE, 'Print JSON');
     }
 

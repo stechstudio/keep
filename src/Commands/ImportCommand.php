@@ -8,6 +8,7 @@ use STS\Keep\EnvFile;
 use STS\Keep\Exceptions\CommandFailed;
 use STS\Keep\ImportPlan;
 use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Completion\CompletionInput;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputOption;
 
@@ -18,7 +19,7 @@ final class ImportCommand extends Command
 {
     protected function configure(): void
     {
-        $this->addArgument('file', InputArgument::REQUIRED, 'The file to load')
+        $this->addArgument('file', InputArgument::REQUIRED, 'The file to load', suggestedValues: fn (CompletionInput $input) => glob($input->getCompletionValue().'*') ?: [])
             ->addEnvironmentOption()
             ->addYesOption()
             ->addOption('overwrite', null, InputOption::VALUE_NONE, 'Replace values that are already set')

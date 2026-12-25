@@ -13,7 +13,7 @@ final class GrantCommand extends Command
 {
     protected function configure(): void
     {
-        $this->addArgument('environment', InputArgument::REQUIRED, 'The environment to share')
+        $this->addArgument('environment', InputArgument::REQUIRED, 'The environment to share', suggestedValues: $this->environmentNames())
             ->addArgument('public-key', InputArgument::REQUIRED, 'Their age public key, which starts with age1')
             ->addOption('name', null, InputOption::VALUE_REQUIRED, 'What to call them')
             ->addYesOption();

@@ -13,7 +13,7 @@ final class RevokeCommand extends Command
 {
     protected function configure(): void
     {
-        $this->addArgument('environment', InputArgument::REQUIRED, 'The environment to close')
+        $this->addArgument('environment', InputArgument::REQUIRED, 'The environment to close', suggestedValues: $this->environmentNames())
             ->addArgument('person', InputArgument::REQUIRED, 'Their name or public key, from keep doctor')
             ->addYesOption();
     }

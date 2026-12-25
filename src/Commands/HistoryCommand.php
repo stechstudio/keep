@@ -6,7 +6,6 @@ namespace STS\Keep\Commands;
 
 use STS\Keep\Stores\Version;
 use Symfony\Component\Console\Attribute\AsCommand;
-use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputOption;
 
 #[AsCommand('history', "Show a key's earlier values, newest first")]
@@ -14,7 +13,7 @@ final class HistoryCommand extends Command
 {
     protected function configure(): void
     {
-        $this->addArgument('key', InputArgument::REQUIRED, 'The key to look up')
+        $this->addKeyArgument('The key to look up')
             ->addEnvironmentOption()
             ->addRevealOption()
             ->addYesOption()

@@ -83,6 +83,18 @@ describe('doctor', function () {
             ->and($this->console->out)->toContain('production-ca')->toContain('open');
     });
 
+    it('shows them all even when KEEP_ENV names one', function () {
+        setVariable('KEEP_ENV', 'local');
+
+        try {
+            $this->console->run('doctor');
+        } finally {
+            setVariable('KEEP_ENV', null);
+        }
+
+        expect($this->console->out)->toContain('production-ca');
+    });
+
     it('shows how to fix what it cannot open', function () {
         $this->console->stores->store('staging')->locked = true;
         $this->console->stores->store('production')->failure = new LoginExpired('Run: aws login --profile x');

@@ -17,16 +17,17 @@ final class DoctorCommand extends Command
 {
     protected function configure(): void
     {
-        $this->addEnvironmentOption()
+        $this->addOption('env', 'e', InputOption::VALUE_REQUIRED, 'Only this environment', suggestedValues: $this->environmentNames())
             ->addOption('json', null, InputOption::VALUE_NONE, 'Print JSON');
     }
 
     protected function handle(): int
     {
-        $chosen = $this->chosenEnvironment();
+        // Not KEEP_ENV: the point is to see them all.
+        $chosen = $this->input->getOption('env');
         $results = [];
 
-        foreach ($chosen === null ? $this->keep->environments() : [$chosen] as $environment) {
+        foreach ($chosen === null ? $this->keep->environments() : [$this->keep->environment($chosen)] as $environment) {
             $results[$environment->name()] = $this->examine($environment);
         }
 

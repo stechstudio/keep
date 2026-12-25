@@ -41,6 +41,16 @@ final class RunCommand extends Command
                 ->write($text, false, OutputInterface::OUTPUT_RAW));
         } catch (ProcessSignaledException) {
             return 128 + $process->getTermSignal();
+        } finally {
+            $this->forgetSignals();
+        }
+    }
+
+    /** Inside keep shell, signals have to work normally again afterwards. */
+    private function forgetSignals(): void
+    {
+        if (function_exists('pcntl_signal')) {
+            array_map(fn (int $signal) => pcntl_signal($signal, SIG_DFL), [SIGTERM, SIGHUP, SIGQUIT, SIGINT]);
         }
     }
 

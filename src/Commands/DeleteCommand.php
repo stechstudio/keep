@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace STS\Keep\Commands;
 
 use Symfony\Component\Console\Attribute\AsCommand;
-use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputOption;
 
 #[AsCommand('delete', 'Delete a value')]
@@ -13,7 +12,7 @@ final class DeleteCommand extends Command
 {
     protected function configure(): void
     {
-        $this->addArgument('key', InputArgument::REQUIRED, 'The key to delete')
+        $this->addKeyArgument('The key to delete')
             ->addEnvironmentOption()
             ->addYesOption()
             ->addOption('everywhere', null, InputOption::VALUE_NONE, 'Delete it from every environment and from keep.json');

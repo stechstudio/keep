@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace STS\Keep\Commands;
 
+use Closure;
 use Laravel\Prompts\Prompt;
 use STS\Keep\Environment;
 use STS\Keep\Exceptions\CommandFailed;
@@ -12,6 +13,7 @@ use STS\Keep\Keep;
 use Symfony\Component\Console\Command\Command as SymfonyCommand;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Helper\Table;
+use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Input\StreamableInputInterface;
@@ -58,7 +60,18 @@ abstract class Command extends SymfonyCommand
 
     protected function addEnvironmentOption(): static
     {
-        return $this->addOption('env', 'e', InputOption::VALUE_REQUIRED, 'The environment. Defaults to KEEP_ENV');
+        return $this->addOption('env', 'e', InputOption::VALUE_REQUIRED, 'The environment. Defaults to KEEP_ENV', suggestedValues: $this->environmentNames());
+    }
+
+    protected function addKeyArgument(string $description): static
+    {
+        return $this->addArgument('key', InputArgument::REQUIRED, $description, suggestedValues: fn () => array_keys($this->keep->project()->keys()));
+    }
+
+    /** @return Closure(): list<string> suggestions for tab completion */
+    protected function environmentNames(): Closure
+    {
+        return fn () => array_keys($this->keep->project()->environments());
     }
 
     protected function addYesOption(): static

@@ -65,7 +65,7 @@ final class Console
             }
         };
 
-        $application = new Application(new Keep($this->directory, $this->factory ?? $this->stores, $this->cloud ?? FakeCloud::unreachable()));
+        $application = new Application($this->keep());
         $application->setAutoExit(false);
         $code = $application->run($input, $output);
 
@@ -74,6 +74,11 @@ final class Console
         $this->err = $error instanceof BufferedOutput ? $error->fetch() : '';
 
         return $code;
+    }
+
+    public function keep(): Keep
+    {
+        return new Keep($this->directory, $this->factory ?? $this->stores, $this->cloud ?? FakeCloud::unreachable());
     }
 
     public function project(): Project

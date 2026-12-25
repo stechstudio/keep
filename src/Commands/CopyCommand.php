@@ -7,7 +7,6 @@ namespace STS\Keep\Commands;
 use STS\Keep\Environment;
 use STS\Keep\Exceptions\CommandFailed;
 use Symfony\Component\Console\Attribute\AsCommand;
-use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputOption;
 
 #[AsCommand('copy', 'Copy a value from one environment to another')]
@@ -15,9 +14,9 @@ final class CopyCommand extends Command
 {
     protected function configure(): void
     {
-        $this->addArgument('key', InputArgument::REQUIRED, 'The key to copy')
-            ->addOption('from', null, InputOption::VALUE_REQUIRED, 'The environment to copy from')
-            ->addOption('to', null, InputOption::VALUE_REQUIRED, 'The environment to copy to')
+        $this->addKeyArgument('The key to copy')
+            ->addOption('from', null, InputOption::VALUE_REQUIRED, 'The environment to copy from', suggestedValues: $this->environmentNames())
+            ->addOption('to', null, InputOption::VALUE_REQUIRED, 'The environment to copy to', suggestedValues: $this->environmentNames())
             ->addYesOption();
     }
 
