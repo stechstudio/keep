@@ -63,44 +63,44 @@
 
 `src/Stores/Sops/Program.php`, `Recipients.php`, `src/Stores/SopsStore.php`, `StoreFactories.php`; `Machine`, `Project`, `Version`.
 
-- [ ] `StoreContract` passes for `sops` with the real program
-- [ ] Tests: locked, tampered, swapped between keys and between environments, plaintext file, name differing by case, `SOPS_AGE_RECIPIENTS` set, key from a command run once, no git, history across commits and deletion
-- [ ] Commit
+- [x] `StoreContract` passes for `sops` with the real program
+- [x] Tests: locked, tampered, swapped between keys and between environments, plaintext file, name differing by case, `SOPS_AGE_RECIPIENTS` set, key from a command run once, no git, history across commits and deletion
+- [x] Commit
 
 ### 2. SOPS commands
 
 `grant`, `revoke`, `sops:install`; `init`, `doctor`, `delete`, `access:template`.
 
-- [ ] Tests for each command, including the last person can't be removed, a revoked person can't open new files, a wrong checksum installs nothing
-- [ ] `tests/install.sh` works with `sops`
-- [ ] Commit
+- [x] Tests for each command, including the last person can't be removed, a revoked person can't open new files, a wrong checksum installs nothing
+- [x] `tests/install.sh` works with `sops`
+- [x] Commit
 
 ### 3. Push to Laravel Cloud
 
 `src/Cloud/Client.php`, `src/Cloud/Push.php`, `src/Commands/PushCommand.php`.
 
-- [ ] Tests against a fake: adds, changes, leaves alone, removes only with `--prune`, stops over 25,000 bytes, missing key sends nothing, wrong login, rate limit, read-back mismatch, no value in output
-- [ ] Commit
+- [x] Tests against a fake: adds, changes, leaves alone, removes only with `--prune`, stops over 25,000 bytes, missing key sends nothing, wrong login, rate limit, read-back mismatch, no value in output
+- [x] Commit
 
 ### 4. Shell
 
 `src/Commands/ShellCommand.php`, `src/Shell/*`.
 
-- [ ] Tests: `use`, an unknown environment, a failing command doesn't end the shell, completion for commands, environments, keys and options, quotes, end of input
-- [ ] Check by hand in a real terminal
-- [ ] Commit
+- [x] Tests: `use`, an unknown environment, a failing command doesn't end the shell, completion for commands, environments, keys and options, quotes, end of input
+- [x] Check by hand in a real terminal
+- [x] Commit
 
 ### 5. Web UI
 
 `src/Commands/UiCommand.php`, `src/Ui/*`, `resources/ui/*`.
 
-- [ ] Server tests: token, `Host`, methods, limits, idle connections
-- [ ] API tests: no value in any listing, reveal, set, delete, history, restore, protected confirmation
-- [ ] Test in a real browser at desktop and phone widths, in light and dark, by keyboard
-- [ ] Commit
+- [x] Server tests: token, `Host`, methods, limits, idle connections
+- [x] API tests: no value in any listing, reveal, set, delete, history, restore, protected confirmation
+- [x] Test in a real browser at desktop and phone widths, in light and dark, by keyboard
+- [x] Commit
 
 ### 6. Finish
 
-- [ ] README, guide, design and CI match what was built
-- [ ] Whole suite on PHP 8.3 to 8.5 with oldest and newest dependencies, `install.sh` for every store, docs build
-- [ ] Review of all the work, then fix what holds up
+- [x] README, guide, design and CI match what was built
+- [x] Whole suite on PHP 8.3 to 8.5 with oldest and newest dependencies, `install.sh` for every store, docs build
+- [x] Review of all the work, then fix what holds up

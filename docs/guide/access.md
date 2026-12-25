@@ -1,6 +1,8 @@
-# Access
+# Access on AWS
 
 AWS decides who can open each environment. Keep has no permission system of its own.
+
+This page is about the two AWS stores. For SOPS, see [Let someone in](./sops.md#let-someone-in).
 
 Each environment has its own encryption key, and `keep access:template` prints policies to go with it. For an app called `acme`:
 

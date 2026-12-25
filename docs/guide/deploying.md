@@ -51,4 +51,4 @@ If you cache your configuration, Laravel saves the values in `bootstrap/cache/co
 
 ## Laravel Cloud
 
-Keep doesn't support Laravel Cloud yet. It's planned.
+Laravel Cloud has no `.env` file to write. Send your values to it with [`keep push`](./laravel-cloud.md).

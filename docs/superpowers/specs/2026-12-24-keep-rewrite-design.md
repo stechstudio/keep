@@ -1,6 +1,6 @@
 # Keep rewrite: design
 
-Status: approved 2026-12-24.
+Status: approved 2026-12-24 and built 2026-12-25. [What changed while building](#what-changed-while-building) lists where the code differs from the approved text.
 
 ## Why
 
@@ -156,12 +156,12 @@ Every store keeps one item per key and environment.
 ### SOPS
 
 - Call the `sops` program with `age` keys. Never reimplement its file format.
-- Write `.sops.yaml`, the standard SOPS settings file, so the files also work with plain `sops`.
+- Write `.keep/.sops.yaml`, the standard SOPS settings file, so the files also work with plain `sops`.
 - Keep one file per secret, holding one name and value. Two branches that change different secrets merge cleanly. When reading, check that the name inside matches the file name, so nobody can swap two files.
 - Pass values on standard input, never as arguments.
 - Use `sops` from the PATH. Otherwise `keep sops:install` downloads a pinned version and checks it against a checksum shipped with Keep.
 - `keep grant <env> <public key>` adds a person. `keep revoke` removes them, re-encrypts, and lists every secret to change, because they have already seen those values.
-- **Anyone who can push can replace a production secret without holding its key.** Encrypting needs only public keys. The docs must tell people to require review on `.keep/` and `.sops.yaml`.
+- **Anyone who can push can replace a production secret without holding its key.** Encrypting needs only public keys. The docs must tell people to require review on `.keep/`.
 
 A throwaway trial with SOPS 3.13.3 confirmed locked-out reads, adding a person, multi-line values, tamper detection, keys from an environment variable or a command, and the warning above. Sixty-two files took about one second to read, and two branches that each added and changed secrets merged without a conflict.
 
@@ -279,6 +279,20 @@ php artisan config:cache
 - No `illuminate/*` dependency. Requiring a specific Laravel version is what blocks the old release from installing on Laravel 13.
 - The AWS SDK stays optional. `init` offers to install it when you pick an AWS store.
 - From 1.0.0, a plain `composer require stechstudio/keep` must install the new version.
+
+## What changed while building
+
+- **The SOPS settings file is `.keep/.sops.yaml`**, not one at the project root. Keep owns the whole file and writes it as JSON, which is valid YAML, because reading YAML would need another dependency. Plain `sops` reads and edits existing files from anywhere, but creating one means running it inside `.keep/`.
+- **`grant` and `revoke` encrypt every value again** with a new data key. SOPS's own `updatekeys` keeps the old one.
+- **SOPS 3.11 is the oldest version that works.** Older ones can't read a list of age keys.
+- **`restore` takes the version as an argument**, because `--version` already belongs to Symfony.
+- **`push --prune` always asks**, protected or not, because Cloud has no history. `push` also counts a required key as missing if only Cloud has it.
+- **`copy` out of a protected environment asks too**, because it hands the value to other people.
+- **`export` asks a person before it drops lines that only their file has.** It never asks a script.
+- **Automatic key rotation is off in the template**, because each of the first two rotations adds $1 a month.
+- **The UI and shell were built without mockups first.** The UI also changes a key's settings and deletes a key everywhere.
+- **The UI opens the browser itself only on macOS**, through a private file, so that its token never appears in a list of running programs. Elsewhere it prints the address.
+- **Not tested yet:** real AWS permissions, the four Laravel Cloud questions above, and a real server.
 
 ## Left to the builder
 

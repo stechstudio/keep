@@ -2,6 +2,8 @@
 
 This takes a Laravel app from nothing to a deploy that delivers its secrets.
 
+Keep can store secrets in AWS or in [encrypted files in git](./sops.md). This page uses AWS.
+
 You need PHP 8.3 or later, an AWS account, and the [AWS command line tool](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html). For steps 2 to 4, sign in to AWS with a login that can manage access and encryption keys.
 
 ## 1. Install Keep
@@ -29,7 +31,7 @@ Keep asks for a name, a store, a region and your environments, then writes `keep
 | Largest value | 8 KB | 64 KB |
 | Undo a delete | No | In AWS, for 30 days |
 
-The $1 pays for the environment's own encryption key. If you're not sure, choose Parameter Store.
+The $1 pays for the environment's own encryption key. If you're not sure, choose Parameter Store. For [encrypted files in git](./sops.md), which are free, follow that page instead of steps 2 and 3.
 
 ## 3. Create the encryption keys and access policies
 
@@ -74,7 +76,11 @@ A name that only one environment has shows as missing in the others. Set it ther
 
 Commit `keep.json` again. It now lists every name your app expects.
 
+To do the same in your browser, run `vendor/bin/keep ui`.
+
 ## 5. Deploy
+
+If you use Laravel Cloud, follow [its own page](./laravel-cloud.md) instead of this step.
 
 Let your servers read production. On EC2, attach the policy `keep-acme-production-read` to the server's instance role. For other servers, see [Give a server access](./access.md#give-a-server-access).
 

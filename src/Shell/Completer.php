@@ -28,8 +28,8 @@ final readonly class Completer
             return [];
         }
 
-        $words = $line === '' || str_ends_with($line, ' ') ? [...$words, ''] : $words;
-        $word = (string) end($words);
+        $newWord = $line === '' || str_ends_with($line, ' ');
+        $word = $newWord ? '' : (string) end($words);
         $output = new BufferedOutput;
 
         $application = new Application($this->keep);
@@ -39,7 +39,7 @@ final readonly class Completer
             'command' => '_complete',
             '--shell' => 'bash',
             '--api-version' => '1',
-            '--current' => (string) count($words),
+            '--current' => (string) (count($words) + ($newWord ? 1 : 0)),
             '--input' => ['keep', ...$words],
         ]), $output);
 

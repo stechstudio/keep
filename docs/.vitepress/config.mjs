@@ -34,8 +34,11 @@ export default defineConfig({
         // Sidebar
         sidebar: [
             {text: 'Quick start', link: '/guide/'},
-            {text: 'Access', link: '/guide/access'},
+            {text: 'Access on AWS', link: '/guide/access'},
+            {text: 'Encrypted files in git', link: '/guide/sops'},
             {text: 'Deploying', link: '/guide/deploying'},
+            {text: 'Laravel Cloud', link: '/guide/laravel-cloud'},
+            {text: 'Web UI and shell', link: '/guide/ui'},
             {text: 'The project file', link: '/guide/project-file'},
             {text: 'Commands', link: '/guide/commands'}
         ],

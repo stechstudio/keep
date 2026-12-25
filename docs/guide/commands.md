@@ -12,7 +12,17 @@ Every command exits with an error code when it fails. Messages go to standard er
 |---|---|
 | `init` | Create `keep.json` |
 | `access:template` | Print the AWS template with the encryption keys and access policies |
-| `doctor` | Show which environments this machine can open, and how to fix the rest |
+| `doctor` | Show which environments this machine can open, and how to fix the rest. It always shows every environment, unless you add `--env`. |
+| `grant ENV PUBLIC-KEY` | Let someone open an environment (SOPS only) |
+| `revoke ENV PERSON` | Stop someone from opening it, and list the values to change (SOPS only) |
+| `sops:install` | Download the `sops` program on macOS or Linux |
+
+## Stay a while
+
+| Command | What it does |
+|---|---|
+| `ui` | [See and change values in your browser](./ui.md) |
+| `shell --env=local` | [Run commands without repeating `--env`](./ui.md#shell) |
 
 ## Work with values
 
@@ -35,7 +45,7 @@ vendor/bin/keep set PASSPORT_PRIVATE_KEY --env=production --yes < private.key
 
 `set` also takes `--blank` for an empty value. When you add a new key, use `--plain`, `--optional` or `--only=ENV` to choose its [settings](./project-file.md#keys).
 
-Parameter Store erases a key's history when you delete its value, so you can't bring it back.
+Parameter Store erases a key's history when you delete its value, so you can't bring it back. With SOPS, the history comes from your git commits.
 
 ## Compare
 
@@ -50,6 +60,7 @@ Parameter Store erases a key's history when you delete its value, so you can't b
 | Command | What it does |
 |---|---|
 | `export --env=production --to=.env` | Write a `.env` file |
+| `push --env=production` | Send the values to [Laravel Cloud](./laravel-cloud.md) |
 | `run --env=local -- php artisan serve` | Run a program with the values set |
 | `import .env --env=local` | Load a `.env` file |
 

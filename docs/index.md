@@ -21,5 +21,14 @@ features:
     details: If a secret is missing, the deploy stops, names it, and leaves the old .env file alone.
 
   - title: Decide who opens what
-    details: Each environment has its own encryption key. AWS enforces access to it, not Keep.
+    details: Each environment has its own encryption key. AWS or SOPS enforces access to it, not Keep.
+
+  - title: Choose where they live
+    details: Use AWS Parameter Store, AWS Secrets Manager, or encrypted files in git. The commands are the same.
+
+  - title: Work the way you like
+    details: Use the command line, an interactive shell, or a web page that runs only on your computer.
+
+  - title: Deploy anywhere
+    details: Write a .env file on your own servers, or send the values to Laravel Cloud.
 ---

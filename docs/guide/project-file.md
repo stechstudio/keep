@@ -27,9 +27,9 @@
 | Setting | Meaning |
 |---|---|
 | `app` | Part of every secret's name in the store. If you change it, Keep no longer finds your secrets. |
-| `store` | `aws-ssm` for Parameter Store, or `aws-secrets-manager` |
-| `region` | The AWS region |
-| `account` | The AWS account ID. Keep refuses a login from any other account. |
+| `store` | `aws-ssm` for Parameter Store, `aws-secrets-manager`, or `sops` for [encrypted files in git](./sops.md) |
+| `region` | The AWS region. Not used with SOPS. |
+| `account` | The AWS account ID. Not used with SOPS. Keep refuses a login from any other account. |
 
 ## Environments
 
@@ -39,8 +39,9 @@
 | `deployable` | `false` if the environment only exists to share values. You can't export or run it. |
 | `protected` | Ask before showing or changing values. An environment is also protected if its parent is. |
 | `region`, `account` | Use a different region or account for this environment |
+| `cloud` | The [Laravel Cloud](./laravel-cloud.md) app and environment that `keep push` sends values to |
 
-After you add an environment, run `keep access:template` and deploy the template again.
+After you add an environment, give people access to it. On AWS, run `keep access:template` and deploy the template again. With SOPS, run `keep grant`.
 
 ### Share values between environments
 
