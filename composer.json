@@ -35,8 +35,8 @@
     "require-dev": {
         "aws/aws-sdk-php": "^3.363",
         "laravel/pint": "^1.24",
-        "mockery/mockery": "^1.6",
-        "pestphp/pest": "^4.0",
+        "mockery/mockery": "^1.6.12",
+        "pestphp/pest": "^4.7",
         "phpstan/phpstan": "^2.0"
     },
     "suggest": {

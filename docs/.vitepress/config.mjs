@@ -5,13 +5,10 @@ export default defineConfig({
     srcExclude: ['superpowers/**'],
 
     title: 'Keep',
-    description: 'Collaborative, secure management of secrets across applications, environments, and teams.',
+    description: "Keep your app's secrets in one place and deliver them with each deploy.",
 
     // Base URL for GitHub Pages (repository name)
     base: '/keep/',
-    
-    // Ignore dead links for now
-    ignoreDeadLinks: true,
     
     // Favicon - must include base path explicitly for head elements
     head: [
@@ -35,63 +32,18 @@ export default defineConfig({
         ],
 
         // Sidebar
-        sidebar: {
-            '/guide/': [
-                {
-                    text: 'Getting Started',
-                    items: [
-                        {text: 'Introduction', link: '/guide/'},
-                        {text: 'Installation', link: '/guide/installation'},
-                        {text: 'Configuration', link: '/guide/configuration'},
-                        {text: 'AWS Authentication', link: '/guide/aws-authentication'},
-                        {text: 'Quick Start', link: '/guide/quick-start'}
-                    ]
-                },
-                {
-                    text: 'CLI',
-                    items: [
-                        {text: 'Overview', link: '/guide/cli/'},
-                        {text: 'Command Reference', link: '/guide/cli/reference'}
-                    ]
-                },
-                {
-                    text: 'Interactive Shell',
-                    items: [
-                        {text: 'Overview', link: '/guide/shell/'},
-                        {text: 'Command Reference', link: '/guide/shell/reference'}
-                    ]
-                },
-                {
-                    text: 'Web UI',
-                    items: [
-                        {text: 'Getting Started', link: '/guide/web-ui/'},
-                        {text: 'Features', link: '/guide/web-ui/features'}
-                    ]
-                },
-                {
-                    text: 'Vaults',
-                    items: [
-                        {text: 'Comparison', link: '/guide/vaults'},
-                        {text: 'AWS SSM', link: '/guide/vaults/aws-ssm'},
-                        {text: 'AWS Secrets Manager', link: '/guide/vaults/aws-secrets-manager'}
-                    ]
-                },
-                {
-                    text: 'Deployment & Runtime',
-                    items: [
-                        {text: 'Overview', link: '/guide/deployment/'},
-                        {text: 'Managing Templates', link: '/guide/deployment/templates'},
-                        {text: 'Runtime Secrets Injection', link: '/guide/deployment/runtime-injection'},
-                        {text: 'Exporting to Files', link: '/guide/deployment/exporting'}
-                    ]
-                }
-            ]
-        },
+        sidebar: [
+            {text: 'Quick start', link: '/guide/'},
+            {text: 'Access', link: '/guide/access'},
+            {text: 'Deploying', link: '/guide/deploying'},
+            {text: 'The project file', link: '/guide/project-file'},
+            {text: 'Commands', link: '/guide/commands'}
+        ],
 
         // Footer
         footer: {
             message: 'Released under the MIT License.',
-            copyright: 'Copyright © 2025 Signature Technology Studio, Inc'
+            copyright: 'Copyright © 2026 Signature Technology Studio, Inc'
         },
 
         // Edit link

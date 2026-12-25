@@ -73,7 +73,8 @@ final class Session
         }
 
         $file = CredentialProvider::getConfigFileName();
-        $profiles = is_readable($file) ? parse_ini_file($file, true, INI_SCANNER_RAW) : [];
+        // This only picks the wording of a hint, so an unusable file isn't worth a warning.
+        $profiles = @parse_ini_file($file, true, INI_SCANNER_RAW) ?: [];
         $settings = $profiles["profile {$this->profile}"] ?? $profiles[$this->profile] ?? [];
         $command = isset($settings['sso_session']) || isset($settings['sso_start_url']) ? 'aws sso login' : 'aws login';
 

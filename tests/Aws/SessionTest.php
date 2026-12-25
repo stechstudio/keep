@@ -43,6 +43,12 @@ it('suggests the right way to sign in', function (string $config, ?string $profi
     'no profile' => ['', null, 'aws login'],
 ]);
 
+it('still suggests a sign-in when the AWS config file is unusable', function () {
+    mkdir("{$this->home}/config");
+
+    expect((new Session('us-east-1', 'p', null))->howToSignIn())->toBe('Run: aws login --profile p');
+});
+
 it('picks the login for each environment from the personal file', function () {
     $previous = getenv('XDG_CONFIG_HOME');
     putenv("XDG_CONFIG_HOME={$this->home}");
