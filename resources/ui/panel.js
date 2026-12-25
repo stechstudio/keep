@@ -81,36 +81,66 @@ function open(title, subtitle, ...content) {
   return sheet;
 }
 
-/** Opens the same key again, as it is now. */
-async function reopen(refresh, name, show) {
+/** Opens the same key again, as it is now. Does nothing if someone closed the sheet or opened another meanwhile. */
+async function reopen(sheet, refresh, name, show) {
   const project = await refresh();
-  const key = project?.keys.find((key) => key.name === name);
+
+  if (!sheet.isConnected) {
+    return;
+  }
+
+  if (!project) {
+    throw new Error(`Keep couldn't open ${name} again.`);
+  }
+
+  const key = project.keys.find((key) => key.name === name);
 
   if (key) {
-    show(project, key);
+    await show(project, key);
   } else {
     close();
-    toast(project ? `${name} is gone.` : `Keep couldn't open ${name} again.`, { failed: true });
+    toast(`${name} is gone.`, { failed: true });
   }
 }
 
 /** One key in one environment. */
-export function openCell(project, key, environment, refresh) {
+export async function openCell(project, key, environment, refresh) {
   const { name } = environment;
   const about = { key: key.name, environment: name };
-  const state = key.states[name];
+  const place = h('span', {}, `In ${name}`);
+  const waiting = h('div', { role: 'status' }, h('p', { class: 'quiet' }, 'Opening…'));
+  const early = open(key.name, place, waiting);
+  let opened;
+
+  // Nobody can type until this arrives. A change before then would otherwise look like something they had seen.
+  try {
+    opened = await ask('open', about);
+  } catch (refusal) {
+    const failed = problemBox();
+    waiting.replaceWith(failed.element);
+    failed.show(refusal.message);
+
+    return;
+  }
+
+  if (early.isConnected) {
+    showCell(project, key, environment, refresh, opened);
+  }
+}
+
+function showCell(project, key, environment, refresh, { state, was, held, versions, delete_warning: warning }) {
+  const { name } = environment;
+  const about = { key: key.name, environment: name };
   const hasValue = state === 'set' || state === 'inherited';
   const problem = problemBox();
   const protection = protectedField(environment, 'see or change it');
   const editor = valueEditor(hasValue ? 'Hidden. Type here to replace it.' : 'Type or paste a value');
-  const history = h('section', { class: 'part' }, h('p', { class: 'quiet' }, 'Loading earlier values…'));
+  const history = h('section', { class: 'part' });
   const saveButton = h('button', { type: 'submit', class: 'button primary' }, 'Save');
   const eye = h('button', { type: 'button', class: 'button small with-icon', onclick: () => attempt(reveal) }, icon('eye'), 'Reveal');
   const copy = h('button', { type: 'button', class: 'button small with-icon', onclick: () => attempt(copyValue) }, icon('clipboard-document'), h('span', { 'aria-live': 'polite' }, 'Copy'));
   const remove = h('div', { class: 'part' });
   const conflict = h('div', { class: 'contents' });
-  let was = null;
-  let warning = '';
 
   const attempt = (work) => run(work, { sheet, problem, protection });
 
@@ -131,6 +161,7 @@ export function openCell(project, key, environment, refresh) {
         hasValue && h('div', { class: 'actions' }, eye, copy)),
       editor.element,
       state === 'inherited' && h('p', { class: 'quiet' }, `This comes from ${environment.parent}. Save a value here to give ${name} its own.`),
+      state === 'locked' && h('p', { class: 'quiet' }, `${environment.parent} is locked, so Keep can't tell whether this key has a value there. Save one here to give ${name} its own.`),
       usedBy(project, key, environment)),
     problem.element,
     conflict,
@@ -140,40 +171,31 @@ export function openCell(project, key, environment, refresh) {
 
   unsaved = editor.changed;
   protection.input ? protection.input.focus() : editor.input.focus();
-  load();
-
-  async function load() {
-    saveButton.disabled = true;
-
-    try {
-      const opened = await ask('open', about);
-      was = opened.was;
-      warning = opened.delete_warning;
-      saveButton.disabled = false;
-      showHistory(opened.versions, opened.held);
-      showRemove(opened.held);
-    } catch (refusal) {
-      history.replaceChildren();
-      problem.show(refusal.message);
-      eye.disabled = copy.disabled = true;
-    }
-  }
+  showHistory();
+  showRemove();
 
   /** Shows the value someone else saved, apart from anything typed here, and lets the person choose. */
   async function compare(work, anyway) {
     // In this order, a save in between shows up as another change.
-    const opened = await ask('open', about);
-    const theirs = opened.was === 'none' ? null : (await ask('reveal', { ...about, ...protection.fields() })).value;
-    const keep = h('button', { type: 'button', class: 'button small', onclick: () => attempt(() => reopen(refresh, key.name, (project, key) => openCell(project, key, environment, refresh))) }, 'Keep theirs');
+    const now = await ask('open', about);
+    const found = now.state === 'set' || now.state === 'inherited';
+    const theirs = found ? (await ask('reveal', { ...about, ...protection.fields() })).value : null;
+    const says = {
+      set: 'The value is now:',
+      inherited: `The value now comes from ${environment.parent}:`,
+      locked: `${environment.parent} is locked now, so Keep can't tell whether this key has a value there.`,
+      none: 'There is no value any more.',
+    }[now.state];
+    const keep = h('button', { type: 'button', class: 'button small', onclick: () => run(() => reopen(sheet, refresh, key.name, (project, key) => openCell(project, key, environment, refresh)), { sheet, problem, saving: true }) }, now.state === 'locked' ? "Don't save mine" : 'Keep theirs');
 
     conflict.replaceChildren(h('div', { class: 'field', role: 'group', 'aria-labelledby': 'theirs' },
-      h('p', { id: 'theirs' }, theirs === null ? 'There is no value any more.' : 'The value is now:'),
-      theirs !== null && valueBox(theirs),
+      h('p', { id: 'theirs' }, says),
+      found && valueBox(theirs),
       h('div', { class: 'actions' }, keep, h('button', {
         type: 'button',
         class: 'button small danger',
         onclick: () => {
-          was = opened.was;
+          was = now.was;
           conflict.replaceChildren();
           saveButton.hidden = false;
           change(work, anyway);
@@ -228,7 +250,7 @@ export function openCell(project, key, environment, refresh) {
     refresh();
   }
 
-  function showHistory(versions, held) {
+  function showHistory() {
     const shown = versions.slice(0, FIRST_VERSIONS);
     const rest = versions.slice(FIRST_VERSIONS);
     const list = h('ol', { role: 'list', class: 'versions' }, shown.map((version, index) => versionRow(version, held && index === 0)));
@@ -278,7 +300,7 @@ export function openCell(project, key, environment, refresh) {
       value);
   }
 
-  function showRemove(possible) {
+  function showRemove() {
     const start = h('button', { type: 'button', class: 'button small with-icon danger', onclick: () => remove.replaceChildren(sure) }, icon('trash'), 'Delete this value');
     const sure = h('div', { class: 'stack' },
       h('p', {}, `Delete ${key.name} from ${name}? ${warning}`),
@@ -286,7 +308,7 @@ export function openCell(project, key, environment, refresh) {
         h('button', { type: 'button', class: 'button small danger', onclick: () => change(erase, 'Delete it anyway') }, 'Delete it'),
         h('button', { type: 'button', class: 'button small', onclick: () => remove.replaceChildren(start) }, 'Keep it')));
 
-    remove.replaceChildren(...(possible ? [start] : []));
+    remove.replaceChildren(...(held ? [start] : []));
   }
 }
 
@@ -338,6 +360,11 @@ export function openNew(project, chosen, refresh) {
       ...protection.fields(),
       was: 'none',
       rule: { plain: plain.input.checked, optional: optional.input.checked, only: [] },
+    }).catch((refusal) => {
+      // Someone else added it, so bring it into the table.
+      refusal.reason === 'changed' && refresh();
+
+      throw refusal;
     });
 
     close();
@@ -365,7 +392,7 @@ export function openKey(project, key, refresh) {
       h('button', { type: 'submit', class: 'button small danger' }, 'Delete it everywhere'),
       h('button', { type: 'button', class: 'button small', onclick: () => remove.replaceChildren(start) }, 'Keep it')));
 
-  const changed = h('button', { type: 'button', class: 'button small', onclick: () => run(() => reopen(refresh, key.name, (project, key) => openKey(project, key, refresh)), { sheet, problem }) }, 'Show the new settings');
+  const changed = h('button', { type: 'button', class: 'button small', onclick: () => run(() => reopen(sheet, refresh, key.name, (project, key) => openKey(project, key, refresh)), { sheet, problem, saving: true }) }, 'Show the new settings');
   const sheet = open(key.name, key.listed ? 'In every environment' : "keep.json doesn't list this key. Save to add it.",
     h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(save, { sheet, problem, changed, saving: true }); } },
       plain.element,

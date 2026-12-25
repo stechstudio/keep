@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace STS\Keep\Ui;
 
 use Closure;
+use STS\Keep\EnvironmentDefinition;
 use STS\Keep\Exceptions\KeepException;
 use STS\Keep\Keep;
 use STS\Keep\Lock;
@@ -111,7 +112,19 @@ final readonly class Site
             throw new Refused(409, 'keep.json is for another project now. Stop keep ui and start it again.');
         }
 
+        foreach (array_intersect_key($now->environments(), $this->project->environments()) as $name => $environment) {
+            if ($this->place($environment) !== $this->place($this->project->environments()[$name])) {
+                throw new Refused(409, "[{$name}] has another region, account or parent in keep.json now. Stop keep ui and start it again.");
+            }
+        }
+
         return new Actions($keep, $this->secret, $this->log);
+    }
+
+    /** @return list<string|null> where its values are */
+    private function place(EnvironmentDefinition $environment): array
+    {
+        return [$environment->region, $environment->account, $environment->parent];
     }
 
     private function ensureAllowed(Request $request): void

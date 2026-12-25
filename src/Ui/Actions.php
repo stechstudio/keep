@@ -82,7 +82,7 @@ final readonly class Actions
         $history = $this->history($environment, $fields->text('key'));
 
         return [
-            'was' => $this->mark($environment, $fields->text('key'), $history),
+            ...$this->standing($environment, $fields->text('key'), $history),
             'held' => $this->held($history),
             'delete_warning' => $environment->deleteWarning(),
             'versions' => array_map(fn (Version $version) => [
@@ -131,6 +131,12 @@ final readonly class Actions
         }
 
         $this->confirmProtected($environment, $fields);
+
+        // Their settings would win, and could show the value this person means to hide.
+        if ($rule !== null && isset($this->keep->project()->keys()[$key])) {
+            throw new Refused(409, "Someone already added [{$key}]. Nothing was saved. Close this and choose the key in the table.", 'changed');
+        }
+
         $this->ensureUnchanged($environment, $key, $fields);
 
         $before = $this->keep->project()->keys();
@@ -178,7 +184,9 @@ final readonly class Actions
         $key = $fields->text('key');
         $was = $fields->group('was');
 
-        if (($this->keep->project()->keys()[$key] ?? null) != ($was === null ? null : $this->ruleFrom($key, $was))) {
+        $now = $this->keep->project()->keys()[$key] ?? null;
+
+        if ($now?->toArray() !== ($was === null ? null : $this->ruleFrom($key, $was)->toArray())) {
             throw new Refused(409, "Someone changed the settings of [{$key}] while you had them open. Nothing was saved.", 'changed');
         }
 
@@ -226,7 +234,7 @@ final readonly class Actions
     /** Stops a save that would silently replace someone else's. */
     private function ensureUnchanged(Environment $environment, string $key, Fields $fields): void
     {
-        if (! hash_equals($this->mark($environment, $key, $this->history($environment, $key)), $fields->text('was'))) {
+        if (! hash_equals($this->standing($environment, $key, $this->history($environment, $key))['was'], $fields->text('was'))) {
             throw new Refused(409, "Someone changed [{$key}] in [{$environment->name()}] while you had it open. Nothing was saved.", 'changed');
         }
     }
@@ -254,25 +262,31 @@ final readonly class Actions
     }
 
     /**
-     * Tells one value from another without showing either, or which places have the same one. An
-     * environment without a value of its own gets the mark of the one it uses.
+     * Where the value is now, and a mark for it. The mark tells one value from another without showing
+     * either, or which places have the same one. An environment without a value of its own gets the mark
+     * of the one it uses.
      *
      * @param  list<Version>  $history
+     * @return array{state: 'set'|'inherited'|'locked'|'none', was: string}
      */
-    private function mark(Environment $environment, string $key, array $history): string
+    private function standing(Environment $environment, string $key, array $history): array
     {
         if ($this->held($history)) {
             $value = $history[0]->value ?? $history[0]->id;
 
-            return hash_hmac('sha256', implode("\0", [$environment->name(), $key, $value]), $this->secret);
+            return ['state' => 'set', 'was' => hash_hmac('sha256', implode("\0", [$environment->name(), $key, $value]), $this->secret)];
         }
 
-        $parent = $environment->parent;
+        if ($environment->parent === null) {
+            return ['state' => 'none', 'was' => 'none'];
+        }
 
         try {
-            return $parent === null ? 'none' : $this->mark($parent, $key, $this->history($parent, $key));
+            $shared = $this->standing($environment->parent, $key, $this->history($environment->parent, $key));
         } catch (Locked|LoginExpired) {
-            return 'none';
+            return ['state' => 'locked', 'was' => 'locked'];
         }
+
+        return $shared['state'] === 'set' ? ['state' => 'inherited', 'was' => $shared['was']] : $shared;
     }
 }

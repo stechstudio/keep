@@ -23,8 +23,8 @@ final class MemoryStore implements Store
 
     public ?KeepException $failure = null;
 
-    /** @var Closure(): void|null runs whenever someone looks at a history */
-    public ?Closure $onHistory = null;
+    /** @var Closure(): void|null runs whenever someone reads or changes something */
+    public ?Closure $onUse = null;
 
     /** How many more values it takes before it breaks. */
     public ?int $failAfter = null;
@@ -73,15 +73,15 @@ final class MemoryStore implements Store
     {
         $this->open();
 
-        if ($this->onHistory !== null) {
-            ($this->onHistory)();
-        }
-
         return $this->versions[$key] ?? throw new KeyNotFound("There is no value for [{$key}].");
     }
 
     private function open(): void
     {
+        if ($this->onUse !== null) {
+            ($this->onUse)();
+        }
+
         if ($this->failure !== null) {
             throw $this->failure;
         }

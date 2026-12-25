@@ -79,6 +79,25 @@ it('does not add a name when the store refuses the value', function () {
         ->and($this->keep->project()->keys())->not->toHaveKey('NEW_KEY');
 });
 
+it('waits for its turn before it changes a value', function (string $change, string ...$with) {
+    $store = $this->stores->store('local');
+    $store->set('A', 'old');
+    $free = [];
+    $store->onUse = function () use (&$free) {
+        $folder = fopen($this->directory, 'r');
+        $free[] = flock($folder, LOCK_EX | LOCK_NB);
+        fclose($folder);
+    };
+
+    $this->keep->environment('local')->{$change}(...$with);
+
+    expect($free)->not->toBeEmpty()->not->toContain(true);
+})->with([
+    ['set', 'A', 'new'],
+    ['restore', 'A', '1'],
+    ['delete', 'A'],
+]);
+
 it('points to the parent when deleting a value that lives there', function () {
     $this->stores->store('production')->set('A', 'shared');
 

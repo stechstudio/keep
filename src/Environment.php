@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace STS\Keep;
 
+use Closure;
 use STS\Keep\Exceptions\KeepException;
 use STS\Keep\Exceptions\KeyNotFound;
 use STS\Keep\Exceptions\Locked;
@@ -165,17 +166,19 @@ final class Environment
         array_map($this->project->environment(...), $rule->only);
         $this->ensureStorable($key, $value);
 
-        $note = $this->store()->set($key, $value);
-        $this->project->addKeys($rule);
+        return $this->alone(function () use ($key, $value, $rule) {
+            $note = $this->store()->set($key, $value);
+            $this->project->addKeys($rule);
 
-        return $note;
+            return $note;
+        });
     }
 
     /** Refuses a value that can't reach an app unchanged. */
     public function ensureStorable(string $key, string $value): void
     {
         if (KeyRule::reserved($key)) {
-            throw new UnwritableValue("[{$key}] can't reach the app, because PHP uses that name itself. Choose another name.");
+            throw new UnwritableValue("[{$key}] can't reach the app, because PHP or Keep uses that name itself. Choose another name.");
         }
 
         if (! mb_check_encoding($value, 'UTF-8') || str_contains($value, "\0")) {
@@ -200,7 +203,7 @@ final class Environment
     public function deleteOwn(string $key): bool
     {
         try {
-            $this->store()->delete($key);
+            $this->alone(fn () => $this->store()->delete($key));
 
             return true;
         } catch (KeyNotFound) {
@@ -221,13 +224,15 @@ final class Environment
     /** @return string|null something the person should know, such as a cost */
     public function restore(string $key, string $version): ?string
     {
-        foreach ($this->history($key) as $earlier) {
-            if ($earlier->id === $version) {
-                return $this->set($key, $earlier->value ?? throw new Locked("This machine can't open version [{$version}] of [{$key}]."));
+        return $this->alone(function () use ($key, $version) {
+            foreach ($this->history($key) as $earlier) {
+                if ($earlier->id === $version) {
+                    return $this->set($key, $earlier->value ?? throw new Locked("This machine can't open version [{$version}] of [{$key}]."));
+                }
             }
-        }
 
-        throw new KeyNotFound("[{$key}] has no version [{$version}] in [{$this->name()}]. Run keep history to see them.");
+            throw new KeyNotFound("[{$key}] has no version [{$version}] in [{$this->name()}]. Run keep history to see them.");
+        });
     }
 
     /** Whether Keep itself holds the list of who can open this. */
@@ -289,6 +294,20 @@ final class Environment
     private function expected(): array
     {
         return array_keys($this->project->keys());
+    }
+
+    /**
+     * Makes a change while no other Keep in this folder makes one, so the web UI never replaces a value
+     * that a command is just saving.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $change
+     * @return T
+     */
+    private function alone(Closure $change): mixed
+    {
+        return Lock::on($this->project->directory, $change);
     }
 
     private function store(): Store

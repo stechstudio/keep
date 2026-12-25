@@ -95,6 +95,33 @@ describe('who gets an answer', function () {
             ->and($answer)->not->toHaveKey('value');
     })->with([[['app' => 'other']], [['store' => 'aws-secrets-manager']]]);
 
+    it('stops when an environment moves to another place, because the page was opened for the old one', function (array $settings) {
+        file_put_contents($this->console->directory.'/keep.json', json_encode(projectData(['environments' => [
+            'staging' => $settings,
+            'production' => ['protected' => true, 'deployable' => false],
+            'production-us' => ['extends' => 'production'],
+        ]])));
+
+        [$status, $answer] = ($this->ask)('set', ['key' => 'API_KEY', 'environment' => 'staging', 'value' => 'x', 'confirm' => 'staging', 'was' => 'none']);
+
+        expect($status)->toBe(409)
+            ->and($answer['message'])->toContain('[staging]', 'keep ui')
+            ->and(($this->store)('staging')->read())->toBe([]);
+    })->with([
+        'another region' => [['region' => 'eu-west-1']],
+        'another account' => [['account' => '999999999999']],
+        'another parent' => [['extends' => 'production']],
+    ]);
+
+    it('keeps working when someone adds or removes an environment, or protects one', function () {
+        file_put_contents($this->console->directory.'/keep.json', json_encode(projectData(['environments' => [
+            'staging' => ['protected' => true],
+            'new' => (object) [],
+        ]])));
+
+        expect(array_column(($this->ask)('overview')[1]['environments'], 'protected', 'name'))->toBe(['staging' => true, 'new' => false]);
+    });
+
     it('only acts on a POST that sends JSON', function (string $method, string $type, string $body, int $status) {
         $response = ($this->request)($method, '/api/overview', ['x-keep-token' => 'the-token', 'content-type' => $type], $body);
 
@@ -174,6 +201,18 @@ describe('looking at one value', function () {
             ->and(($this->ask)('open', ['key' => 'API_KEY', 'environment' => 'staging'])[1]['versions'])->toBe([]);
     });
 
+    it('says where the value is now, because the table may be out of date', function () {
+        $state = fn (string $key) => ($this->ask)('open', ['key' => $key, 'environment' => 'production-us'])[1]['state'];
+        ($this->store)('production')->set('API_KEY', 'shared');
+        ($this->store)('production-us')->set('APP_URL', 'own');
+
+        expect([$state('API_KEY'), $state('APP_URL'), $state('DEBUG_TOKEN')])->toBe(['inherited', 'set', 'none']);
+
+        ($this->store)('production')->locked = true;
+
+        expect([$state('API_KEY'), $state('APP_URL')])->toBe(['locked', 'set']);
+    });
+
     it('reveals the value, or where it comes from', function () {
         ($this->store)('staging')->set('API_KEY', 'sk-staging');
         ($this->store)('production')->set('API_KEY', 'sk-production');
@@ -211,6 +250,20 @@ describe('changing a value', function () {
             ->and($this->console->project()->keys()['NEW_URL']->toArray())->toBe(['plain' => true, 'only' => ['staging']]);
     });
 
+    it('does not add a key that someone else added in the meantime, because their settings may show the value', function () {
+        $was = ($this->was)('API_TOKEN', 'staging');
+        $this->console->run('set API_TOKEN --env=production --plain --yes', 'theirs');
+
+        [$status, $answer] = ($this->ask)('set', [
+            'key' => 'API_TOKEN', 'environment' => 'staging', 'value' => 'mine', 'was' => $was, 'rule' => ['plain' => false],
+        ]);
+
+        expect([$status, $answer['reason']])->toBe([409, 'changed'])
+            ->and($answer['message'])->toContain('API_TOKEN')
+            ->and(($this->store)('staging')->read())->toBe([])
+            ->and($this->log)->toBe([]);
+    });
+
     it('does not replace a value that is already there with a new key of the same name', function () {
         ($this->store)('staging')->set('API_KEY', 'theirs');
 
@@ -243,7 +296,7 @@ describe('changing a value', function () {
         ($this->store)('staging')->set('API_KEY', 'mine');
         $was = ($this->was)('API_KEY', 'staging');
         $free = [];
-        ($this->store)('staging')->onHistory = function () use (&$free) {
+        ($this->store)('staging')->onUse = function () use (&$free) {
             $folder = fopen($this->console->directory, 'r');
             $free[] = flock($folder, LOCK_EX | LOCK_NB);
             fclose($folder);
@@ -278,7 +331,16 @@ describe('changing a value', function () {
     it('can add a key to an environment when the shared one is locked', function () {
         ($this->store)('production')->locked = true;
 
-        expect(($this->ask)('set', ['key' => 'NEW_ONE', 'environment' => 'production-us', 'value' => 'x', 'confirm' => 'production-us', 'was' => 'none'])[0])->toBe(200);
+        expect(($this->ask)('set', ['key' => 'NEW_ONE', 'environment' => 'production-us', 'value' => 'x', 'confirm' => 'production-us', 'was' => ($this->was)('NEW_ONE', 'production-us')])[0])->toBe(200);
+    });
+
+    it('stops when the shared value got locked in the meantime, instead of calling it deleted', function () {
+        ($this->store)('production')->set('API_KEY', 'shared');
+        $was = ($this->was)('API_KEY', 'production-us');
+        ($this->store)('production')->locked = true;
+
+        expect(($this->ask)('set', ['key' => 'API_KEY', 'environment' => 'production-us', 'value' => 'x', 'confirm' => 'production-us', 'was' => $was])[0])->toBe(409)
+            ->and(($this->ask)('set', ['key' => 'API_KEY', 'environment' => 'production-us', 'value' => 'x', 'confirm' => 'production-us', 'was' => 'none'])[0])->toBe(409);
     });
 
     it('sets a blank value only when told to', function () {
@@ -352,6 +414,16 @@ describe('a key everywhere', function () {
         'not listed any more' => ['GONE', ['plain' => true]],
     ]);
 
+    it('tells apart environments whose names look like equal numbers', function () {
+        file_put_contents($this->console->directory.'/keep.json', json_encode(projectData([
+            'environments' => ['e1' => (object) [], '1e1' => (object) [], '10' => (object) []],
+            'keys' => ['APP_URL' => ['only' => ['10']]],
+        ])));
+
+        expect(($this->ask)('rule', ['key' => 'APP_URL', 'only' => ['e1'], 'was' => ['only' => ['1e1']]])[0])->toBe(409)
+            ->and($this->console->project()->keys()['APP_URL']->only)->toBe(['10']);
+    });
+
     it('refuses an environment that does not exist', function () {
         expect(($this->ask)('rule', ['key' => 'APP_URL', 'plain' => false, 'optional' => true, 'only' => ['nowhere'], 'was' => ['plain' => true]])[0])->toBe(422);
     });
@@ -419,7 +491,12 @@ describe('when something is wrong', function () {
 it('marks a value in a way nobody can check a guess against', function () {
     ($this->store)('staging')->set('API_KEY', 'sk-123');
 
-    expect(($this->was)('API_KEY', 'staging'))->not->toBe(hash_hmac('sha256', 'sk-123', 'the-token'));
+    $again = new Site($this->console->keep(), 'the-token', '127.0.0.1:4000', fn () => null);
+    $answer = $again->handle(new Request('POST', '/api/open', ['host' => '127.0.0.1:4000', 'x-keep-token' => 'the-token', 'content-type' => 'application/json'], '{"key":"API_KEY","environment":"staging"}'));
+
+    expect(($this->was)('API_KEY', 'staging'))->toHaveLength(64)
+        ->not->toBe(hash_hmac('sha256', "staging\0API_KEY\0sk-123", 'the-token'))
+        ->not->toBe(json_decode($answer->body, true)['was']);
 });
 
 it('marks the same value differently in each place, so the marks never show which are equal', function () {
