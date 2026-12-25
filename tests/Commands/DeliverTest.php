@@ -157,6 +157,11 @@ describe('run', function () {
             ->and($this->console->out)->toBe("sharedb \$x\n'");
     });
 
+    it('tells the program which environment it is in, so Keep uses the same one there', function () {
+        expect($this->console->run('run --env=production-us -- "'.PHP_BINARY."\" -r 'echo getenv(\"KEEP_ENV\");'"))->toBe(0)
+            ->and($this->console->out)->toBe('production-us');
+    });
+
     it('passes on input, errors, arguments and the exit code', function () {
         $code = 'fwrite(STDERR, "oops"); echo stream_get_contents(STDIN), " ", implode(" ", array_slice($argv, 1)); exit(7);';
 

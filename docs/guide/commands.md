@@ -66,6 +66,8 @@ Parameter Store erases a key's history when you delete its value, so you can't b
 | `run --env=local -- php artisan serve` | Run a program with the values set |
 | `import .env --env=local` | Load a `.env` file |
 
+`run` also sets `KEEP_ENV`, so Keep uses the same environment inside the program.
+
 `import` skips keys that already have a value. Add `--overwrite` to replace them, or `--dry-run` to see what would happen first.
 
 ### Update your own `.env`

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace STS\Keep\Shell;
 
+use Closure;
 use Laravel\Prompts\Prompt;
 use STS\Keep\Application;
 use STS\Keep\Commands\Command;
@@ -13,6 +14,7 @@ use STS\Keep\Keep;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Exception\InvalidArgumentException;
 use Symfony\Component\Console\Input\StringInput;
+use Symfony\Component\Console\Output\OutputInterface;
 
 #[AsCommand('shell', 'Stay in one environment and run commands without repeating --env')]
 final class ShellCommand extends Command
@@ -28,7 +30,7 @@ final class ShellCommand extends Command
     /** Makes this the environment for every command that doesn't name one. */
     public static function use(Environment $environment): void
     {
-        self::remember($environment->name());
+        self::setVariable('KEEP_ENV', $environment->name());
     }
 
     protected function handle(): int
@@ -50,7 +52,7 @@ final class ShellCommand extends Command
             return $this->loop();
         } finally {
             Prompt::cancelUsing(null);
-            self::remember($before);
+            self::setVariable('KEEP_ENV', $before);
         }
     }
 
@@ -90,7 +92,25 @@ final class ShellCommand extends Command
 
         $input->setStream($this->inputStream());
 
+        $restore = $this->settings();
         $this->application()->run($input, $this->output);
+        $restore();
+    }
+
+    /** Remembers how much is shown and in which style, so that -q or --no-ansi only counts for one command. */
+    private function settings(): Closure
+    {
+        $outputs = array_map(fn (OutputInterface $output) => [$output, $output->getVerbosity(), $output->isDecorated()], [$this->output, $this->error]);
+        $variable = getenv('SHELL_VERBOSITY');
+
+        return function () use ($outputs, $variable) {
+            foreach ($outputs as [$output, $verbosity, $decorated]) {
+                $output->setVerbosity($verbosity);
+                $output->setDecorated($decorated);
+            }
+
+            self::setVariable('SHELL_VERBOSITY', $variable === false ? null : $variable);
+        };
     }
 
     private function help(): void
@@ -129,14 +149,13 @@ final class ShellCommand extends Command
     }
 
     /** Symfony only passes on variables that are in $_SERVER, so set it there too. */
-    private static function remember(?string $environment): void
+    private static function setVariable(string $name, ?string $value): void
     {
-        if ($environment === null) {
-            putenv('KEEP_ENV');
-            unset($_SERVER['KEEP_ENV'], $_ENV['KEEP_ENV']);
-        } else {
-            putenv("KEEP_ENV={$environment}");
-            $_SERVER['KEEP_ENV'] = $environment;
+        unset($_SERVER[$name], $_ENV[$name]);
+        putenv($value === null ? $name : "{$name}={$value}");
+
+        if ($value !== null) {
+            $_SERVER[$name] = $value;
         }
     }
 }

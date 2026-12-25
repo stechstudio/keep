@@ -1,6 +1,7 @@
 <?php
 
 use STS\Keep\Shell\Completer;
+use STS\Keep\Shell\Lines;
 use STS\Keep\Tests\Support\Console;
 
 beforeEach(function () {
@@ -68,6 +69,17 @@ describe('a session', function () {
         expect($this->console->out)->toContain('use')->toContain('exit')->toContain('Set a value')->not->toContain('_complete')->not->toContain('Set up Keep');
     });
 
+    it('does not let the options of one command change the next', function (string $line) {
+        ($this->store)('local')->set('DB_HOST', 'one');
+        ($this->shell)([$line, 'get DB_HOST --reveal', 'get NOPE'], '--env=local --ansi');
+        $after = [$this->console->out, $this->console->err];
+        ($this->shell)(['get DB_HOST --reveal', 'get NOPE'], '--env=local --ansi');
+
+        expect($after[0])->toEndWith($this->console->out)
+            ->and($after[1])->toEndWith(substr($this->console->err, (int) strrpos(rtrim($this->console->err), "\n")))
+            ->and($after[1])->toContain('NOPE');
+    })->with(['get DB_HOST -q', 'get DB_HOST --silent', 'get DB_HOST --no-ansi', 'get DB_HOST -vvv']);
+
     it('explains one command', function () {
         ($this->shell)(['help set']);
 
@@ -117,3 +129,23 @@ it('completes nothing in a broken project', function () {
 it('offers every key after a space', function () {
     expect((new Completer($this->console->keep()))->complete('get '))->toBe(['DB_HOST', 'DB_PASSWORD', 'MAIL_FROM']);
 });
+
+it('keeps a value out of the history when someone types it after the key', function (string $line, bool $remembers) {
+    expect(Lines::remembers($line))->toBe($remembers);
+})->with([
+    ['get DB_HOST', true],
+    ['set DB_HOST', true],
+    ['set DB_HOST --env=staging --blank', true],
+    ['set --plain DB_HOST', true],
+    ['diff local staging', true],
+    ['run -- php artisan serve', true],
+    ['set DB_HOST hunter2', false],
+    ['se DB_HOST hunter2', false],
+    ["set\tDB_HOST\thunter2", false],
+    ['"set" DB_HOST hunter2', false],
+    ['--env=staging set DB_HOST hunter2', false],
+    ['set DB_HOST=hunter2', false],
+    ['set DB_HOST "hunter2"', false],
+    ['set DB_HOST -hunter2', false],
+    ['set DB_HOST --Hunter2', false],
+]);

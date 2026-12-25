@@ -24,8 +24,10 @@ final class RunCommand extends Command
         /** @var list<string> $program */
         $program = $this->input->getArgument('program');
 
+        $environment = $this->environment();
+
         // Values go in through the process environment, which other users can't read. Arguments they can.
-        $process = new Process($program, env: $this->environment()->deployableValues(), timeout: null);
+        $process = new Process($program, env: ['KEEP_ENV' => $environment->name()] + $environment->deployableValues(), timeout: null);
 
         if ($this->interactive() && Process::isTtySupported()) {
             $process->setTty(true);
