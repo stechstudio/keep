@@ -36,7 +36,8 @@
         "aws/aws-sdk-php": "^3.363",
         "laravel/pint": "^1.24",
         "mockery/mockery": "^1.6.12",
-        "pestphp/pest": "^4.7.8",
+        "nunomaduro/collision": "^8.10",
+        "pestphp/pest": "^4.7",
         "phpstan/phpstan": "^2.0"
     },
     "suggest": {

@@ -101,6 +101,15 @@ describe('stopping', function () {
         expect($this->cloud->changesSent())->toBe([]);
     });
 
+    it('refuses to guess between two environments with the same name', function () {
+        $app = FakeCloud::app('app-2', 'Acme Shop', 'acme');
+        $app['environments'][0]['slug'] = 'production';
+        $this->cloud->change(['organizations' => ['good-token' => [$app]]]);
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('app-2-main')->toContain('app-2-production');
+    });
+
     it('stops when a required key has no value', function () {
         $this->store->delete('SAME');
 
@@ -172,6 +181,13 @@ describe('checking', function () {
 
         expect($this->console->run('push --env=production --yes'))->toBe(1)
             ->and($this->console->err)->toContain('PADDED')->not->toContain('ADDED,')->not->toContain('padded ');
+    });
+
+    it('names the keys Cloud was told to remove but still has', function () {
+        $this->cloud->change(['keeps' => true]);
+
+        expect($this->console->run('push --env=production --yes --prune'))->toBe(1)
+            ->and($this->console->err)->toContain('still has: BY_HAND')->not->toContain('theirs');
     });
 
     it('names the keys Cloud refuses, without its message', function () {

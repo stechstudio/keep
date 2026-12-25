@@ -103,4 +103,4 @@
 
 - [x] README, guide, design and CI match what was built
 - [x] Whole suite on PHP 8.3 to 8.5 with oldest and newest dependencies, `install.sh` for every store, docs build
-- [x] Review of all the work, then fix what holds up
+- [ ] Review of all the work, then fix what holds up

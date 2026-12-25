@@ -331,3 +331,9 @@ describe('when something is wrong', function () {
             ->and($this->log[0])->not->toContain('sk-secret');
     });
 });
+
+it('marks a value in a way nobody can check a guess against', function () {
+    ($this->store)('staging')->set('API_KEY', 'sk-123');
+
+    expect(($this->was)('API_KEY', 'staging'))->not->toBe(hash_hmac('sha256', 'sk-123', 'the-token'));
+});

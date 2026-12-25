@@ -70,6 +70,7 @@ final readonly class Push
         }
 
         $stored = $this->client->variables($this->target);
+        $left = $prune ? array_keys(array_intersect_key($stored, array_flip($this->extra))) : [];
         $wrong = array_keys(array_filter(
             $this->values,
             fn (string $value, string $key) => ($stored[$key] ?? null) !== $value,
@@ -78,6 +79,10 @@ final readonly class Push
 
         if ($wrong !== []) {
             throw new CloudFailed('Laravel Cloud stored a different value for: '.implode(', ', $wrong).". It may remove spaces at the start or end. Don't deploy until this is fixed.");
+        }
+
+        if ($left !== []) {
+            throw new CloudFailed('Laravel Cloud still has: '.implode(', ', $left).'. Everything else was sent. Remove these in Laravel Cloud.');
         }
     }
 }

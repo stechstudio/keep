@@ -30,14 +30,16 @@ final readonly class Client
         $id = (string) array_key_first($apps);
         $token = $apps[$id];
         $environments = $this->listing($token, "/applications/{$id}/environments");
+        $matches = array_values(array_filter($environments, fn (Listed $environment) => $environment->isCalled($link->environment)));
 
-        foreach ($environments as $environment) {
-            if ($environment->isCalled($link->environment)) {
-                return new Target($environment->id, $token);
-            }
+        if (count($matches) === 1) {
+            return new Target($matches[0]->id, $token);
         }
 
-        throw new CloudFailed("The Laravel Cloud app [{$link->app}] has no environment named [{$link->environment}]. It has: "
+        throw new CloudFailed($matches !== []
+            ? "The Laravel Cloud app [{$link->app}] has several environments named [{$link->environment}]. Put one of these in keep.json instead: "
+                .implode(', ', array_map(fn (Listed $environment) => $environment->id, $matches)).'.'
+            : "The Laravel Cloud app [{$link->app}] has no environment named [{$link->environment}]. It has: "
             .implode(', ', array_map(fn (Listed $environment) => $environment->name, $environments)).'.');
     }
 

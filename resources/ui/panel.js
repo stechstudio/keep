@@ -103,8 +103,8 @@ export function openCell(project, key, environment, refresh) {
       was = opened.was;
       warning = opened.delete_warning;
       saveButton.disabled = false;
-      showHistory(opened.versions);
-      showRemove(opened.versions.length > 0);
+      showHistory(opened.versions, opened.held);
+      showRemove(opened.held);
     } catch (refusal) {
       history.replaceChildren();
       problem.show(refusal.message);
@@ -162,10 +162,10 @@ export function openCell(project, key, environment, refresh) {
     refresh();
   }
 
-  function showHistory(versions) {
+  function showHistory(versions, held) {
     const shown = versions.slice(0, FIRST_VERSIONS);
     const rest = versions.slice(FIRST_VERSIONS);
-    const list = h('ol', { role: 'list', class: 'versions' }, shown.map((version, index) => versionRow(version, index === 0)));
+    const list = h('ol', { role: 'list', class: 'versions' }, shown.map((version, index) => versionRow(version, held && index === 0)));
 
     history.replaceChildren(...(versions.length === 0 ? [] : [
       h('h3', {}, 'History'),

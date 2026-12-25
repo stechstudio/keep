@@ -141,7 +141,9 @@ describe('history and restore', function () {
             ->and(array_column(($this->json)(), 'value', 'version'))->toBe([2 => 'hunter2', 1 => 'hunter1']);
 
         $this->console->run('history A --env=local --json');
-        expect(($this->json)()[0])->toHaveKeys(['version', 'changed_at', 'changed_by'])->not->toHaveKey('value');
+        expect(($this->json)()[0])->toHaveKeys(['version', 'changed_at', 'changed_by', 'deleted'])->not->toHaveKey('value')
+            ->and(($this->json)()[0]['deleted'])->toBeFalse()
+            ->and($this->console->err)->toBe('');
     });
 
     it('guards revealing protected history', function () {

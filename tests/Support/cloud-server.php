@@ -77,7 +77,7 @@ foreach ($apps as $app) {
         }
 
         if ($path === "/api/environments/{$id}/variables/delete") {
-            $state['variables'][$id] = array_diff_key($state['variables'][$id], array_flip($body['keys']));
+            $state['variables'][$id] = $state['keeps'] ? $state['variables'][$id] : array_diff_key($state['variables'][$id], array_flip($body['keys']));
 
             answer($state, ['data' => []]);
         }

@@ -105,9 +105,12 @@ describe('earlier values', function () {
             ->and($this->console->err)->toContain('git');
 
         $this->console->run('history TOKEN --env=staging --json');
-        $version = json_decode($this->console->out, true)[0]['version'];
+        $latest = json_decode($this->console->out, true)[0];
 
-        expect($this->console->run("restore TOKEN {$version} --env=staging"))->toBe(0)
+        expect($latest['deleted'])->toBeTrue()
+            ->and($this->console->run('history TOKEN --env=staging'))->toBe(0)
+            ->and($this->console->err)->toContain('was deleted')
+            ->and($this->console->run("restore TOKEN {$latest['version']} --env=staging"))->toBe(0)
             ->and($this->project->store('staging')->read())->toBe(['TOKEN' => 'one']);
     });
 

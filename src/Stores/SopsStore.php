@@ -103,7 +103,8 @@ final class SopsStore implements Shareable, Store
                 array_pop($versions);
             }
 
-            $versions[] = new Version($commit['id'], $value, new DateTimeImmutable($commit['date']), $commit['author']);
+            $deleted = $current === null && $versions === [];
+            $versions[] = new Version($commit['id'], $value, new DateTimeImmutable($commit['date']), $commit['author'], $deleted);
         }
 
         return $versions === [] ? throw $this->notFound($key) : $versions;

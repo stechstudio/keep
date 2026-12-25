@@ -33,6 +33,7 @@ final class FakeCloud
             'variables' => ['app-2-production' => $variables],
             'answers' => [],
             'trims' => false,
+            'keeps' => false,
             'requests' => [],
         ]);
 

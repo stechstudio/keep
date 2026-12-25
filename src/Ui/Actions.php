@@ -78,6 +78,7 @@ final readonly class Actions
 
         return [
             'was' => $this->mark($history),
+            'held' => $this->held($history),
             'delete_warning' => $environment->deleteWarning(),
             'versions' => array_map(fn (Version $version) => [
                 'id' => $version->id,
@@ -231,12 +232,24 @@ final readonly class Actions
     }
 
     /**
+     * Whether this environment has a value of its own now. A deleted one can still have a history.
+     *
+     * @param  list<Version>  $history
+     *
+     * @phpstan-assert-if-true non-empty-list<Version> $history
+     */
+    private function held(array $history): bool
+    {
+        return $history !== [] && ! $history[0]->deleted;
+    }
+
+    /**
      * Tells one value from another without showing either.
      *
      * @param  list<Version>  $history
      */
     private function mark(array $history): string
     {
-        return $history === [] ? 'none' : hash_hmac('sha256', $history[0]->value ?? $history[0]->id, $this->secret);
+        return $this->held($history) ? hash_hmac('sha256', $history[0]->value ?? $history[0]->id, $this->secret) : 'none';
     }
 }

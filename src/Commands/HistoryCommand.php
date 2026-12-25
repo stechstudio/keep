@@ -44,16 +44,21 @@ final class HistoryCommand extends Command
             $version->changedBy ?? '',
         ], $history));
 
+        if ($history[0]->deleted) {
+            $this->note("[{$key}] was deleted from [{$environment->name()}]. To bring it back, run keep restore with a version.");
+        }
+
         return self::SUCCESS;
     }
 
-    /** @return array<string, ?string> */
+    /** @return array<string, string|bool|null> */
     private function describe(string $key, Version $version): array
     {
         return [
             'version' => $version->id,
             'changed_at' => $version->changedAt?->format(DATE_ATOM),
             'changed_by' => $version->changedBy,
+            'deleted' => $version->deleted,
         ] + ($this->revealing() || $this->isPlain($key) ? ['value' => $version->value] : []);
     }
 }

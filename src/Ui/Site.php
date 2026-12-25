@@ -21,6 +21,9 @@ final readonly class Site
         '/icon.svg' => ['icon.svg', 'image/svg+xml'],
     ];
 
+    /** Signs the marks. The page never gets it, or it could use a mark to test guesses at a value. */
+    private string $secret;
+
     /**
      * @param  string  $address  the only host it answers to
      * @param  Closure(string): void  $log  tells the person at the terminal what happened
@@ -30,7 +33,9 @@ final readonly class Site
         #[\SensitiveParameter] private string $token,
         private string $address,
         private Closure $log,
-    ) {}
+    ) {
+        $this->secret = random_bytes(32);
+    }
 
     public function handle(Request $request): Response
     {
@@ -60,7 +65,7 @@ final readonly class Site
             // Read keep.json again each time, but keep the stores so nobody has to unlock a login twice.
             $keep = new Keep($this->keep->directory, $this->keep->stores, $this->keep->cloud);
 
-            return Response::json(200, (new Actions($keep, $this->token, $this->log))->run(substr($request->path, 5), Fields::fromJson($request->body)));
+            return Response::json(200, (new Actions($keep, $this->secret, $this->log))->run(substr($request->path, 5), Fields::fromJson($request->body)));
         } catch (Refused $e) {
             return Response::json($e->status, ['message' => $e->getMessage(), 'reason' => $e->reason]);
         } catch (KeepException $e) {
