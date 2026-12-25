@@ -13,6 +13,13 @@ interface Shareable
     public function people(): array;
 
     /**
+     * Tells whether this machine's key is on the list, even when there are no values to try it on.
+     *
+     * @throws Locked if it isn't
+     */
+    public function ensureMember(): void;
+
+    /**
      * Adds someone and encrypts every value for the new list.
      *
      * @throws Locked if this machine can't open the values

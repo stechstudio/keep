@@ -9,11 +9,11 @@ use DateTimeImmutable;
 use STS\Keep\Exceptions\KeyNotFound;
 use STS\Keep\Exceptions\Locked;
 use STS\Keep\Exceptions\StoreFailed;
-use STS\Keep\Stores\Sops\File;
+use STS\Keep\File;
+use STS\Keep\Lock;
 use STS\Keep\Stores\Sops\Program;
 use STS\Keep\Stores\Sops\Recipients;
 use Symfony\Component\Process\Process;
-use Throwable;
 
 /** One encrypted file per key in the project, such as .keep/production/DB_PASSWORD.json. */
 final class SopsStore implements Shareable, Store
@@ -31,7 +31,13 @@ final class SopsStore implements Shareable, Store
 
     public function names(array $expected = []): array
     {
-        return array_map(fn (string $path) => basename($path, '.json'), glob("{$this->directory}/.keep/{$this->environment}/*.json") ?: []);
+        if (! is_dir("{$this->directory}/.keep") || ! in_array($this->environment, $this->list('.keep'), true)) {
+            return [];
+        }
+
+        $files = preg_grep('/^[^.].*\.json$/D', $this->list(".keep/{$this->environment}")) ?: [];
+
+        return array_values(array_map(fn (string $file) => basename($file, '.json'), $files));
     }
 
     public function read(array $expected = []): array
@@ -47,26 +53,30 @@ final class SopsStore implements Shareable, Store
 
     public function set(string $key, string $value): ?string
     {
-        foreach ($this->names() as $existing) {
-            if ($existing !== $key && strcasecmp($existing, $key) === 0) {
-                throw new StoreFailed("[{$this->environment}] already has [{$existing}]. Some computers can't keep two files whose names differ only in case.");
+        Lock::on($this->directory, function () use ($key, $value) {
+            foreach ($this->names() as $existing) {
+                if ($existing !== $key && strcasecmp($existing, $key) === 0) {
+                    throw new StoreFailed("[{$this->environment}] already has [{$existing}]. Some computers can't keep two files whose names differ only in case.");
+                }
             }
-        }
 
-        $this->write([$key => $this->encrypt($key, $value)]);
+            File::write("{$this->directory}/{$this->file($key)}", $this->encrypt($key, $value, Recipients::load($this->directory)));
+        });
 
         return null;
     }
 
     public function delete(string $key): void
     {
-        if (! in_array($key, $this->names(), true)) {
-            throw $this->notFound($key);
-        }
+        Lock::on($this->directory, function () use ($key) {
+            if (! in_array($key, $this->names(), true)) {
+                throw $this->notFound($key);
+            }
 
-        if (! @unlink("{$this->directory}/{$this->file($key)}")) {
-            throw new StoreFailed("Can't delete [{$this->file($key)}].");
-        }
+            if (! @unlink("{$this->directory}/{$this->file($key)}")) {
+                throw new StoreFailed("Can't delete [{$this->file($key)}].");
+            }
+        });
     }
 
     public function deleteWarning(): string
@@ -115,74 +125,89 @@ final class SopsStore implements Shareable, Store
         return Recipients::load($this->directory)->for($this->environment);
     }
 
+    public function ensureMember(): void
+    {
+        $this->decrypt('CHECK', $this->encrypt('CHECK', '', Recipients::load($this->directory)));
+    }
+
     public function grant(string $key, ?string $name): void
     {
-        $this->share(fn (Recipients $recipients) => $recipients->with($this->environment, $key, $name));
+        Lock::on($this->directory, fn () => $this->share(Recipients::load($this->directory)->with($this->environment, $key, $name)));
     }
 
     public function revoke(string $who): array
     {
-        $people = $this->people();
-        $named = array_keys($people, $who, true);
+        return Lock::on($this->directory, function () use ($who) {
+            $people = $this->people();
+            $named = array_keys($people, $who, true);
 
-        if (count($named) > 1) {
-            throw new StoreFailed("Several keys are named [{$who}]. Use one of them instead: ".implode(', ', $named));
-        }
+            if (count($named) > 1) {
+                throw new StoreFailed("Several keys are named [{$who}]. Use one of them instead: ".implode(', ', $named));
+            }
 
-        $key = $named[0] ?? $who;
-        $encryptedFor = array_merge([], ...array_map($this->encryptedFor(...), $this->names()));
+            $key = $named[0] ?? $who;
+            $encryptedFor = array_merge([], ...array_map(fn (string $name) => $this->encryptedFor($this->content($name)), $this->names()));
 
-        if (! array_key_exists($key, $people) && ! in_array($key, $encryptedFor, true)) {
-            throw new StoreFailed("[{$who}] can't open [{$this->environment}], so there is nothing to remove.");
-        }
+            if (! array_key_exists($key, $people) && ! in_array($key, $encryptedFor, true)) {
+                throw new StoreFailed("[{$who}] can't open [{$this->environment}], so there is nothing to remove.");
+            }
 
-        if (array_diff(array_keys($people), [$key]) === []) {
-            throw new StoreFailed("[{$who}] is the only one who can open [{$this->environment}]. Add someone else first.");
-        }
+            if (array_diff(array_keys($people), [$key]) === []) {
+                throw new StoreFailed("[{$who}] is the only one who can open [{$this->environment}]. Add someone else first.");
+            }
 
-        $this->share(fn (Recipients $recipients) => $recipients->without($this->environment, $key));
+            $this->share(Recipients::load($this->directory)->without($this->environment, $key));
 
-        return $this->names();
+            return $this->names();
+        });
     }
 
     public function outdated(): array
     {
-        $people = array_keys($this->people());
-        sort($people);
+        $people = $this->keysOf(Recipients::load($this->directory));
 
-        return array_values(array_filter($this->names(), fn (string $key) => $this->encryptedFor($key) !== $people));
+        return array_values(array_filter($this->names(), fn (string $key) => $this->encryptedFor($this->content($key)) !== $people));
     }
 
-    /** @param Closure(Recipients): Recipients $change */
-    private function share(Closure $change): void
+    /** Encrypts every value for the new list, then puts the list and the files in place together. */
+    private function share(Recipients $recipients): void
     {
         $values = $this->read();
-        $before = Recipients::load($this->directory);
-        $change($before)->save();
+        $config = '.keep/.sops-'.bin2hex(random_bytes(4)).'.yaml';
+        $files = [Recipients::FILE => $recipients->toJson()];
+
+        File::write("{$this->directory}/{$config}", $recipients->toJson());
 
         try {
             // Always encrypt something, so a mistyped key is caught even when there are no values yet.
-            $this->encrypt('CHECK', '');
-            $files = array_map($this->encrypt(...), array_keys($values), $values);
-        } catch (Throwable $e) {
-            $before->save();
+            $this->encrypt('CHECK', '', $recipients, $config);
 
-            throw $e;
+            foreach ($values as $key => $value) {
+                $files[$this->file($key)] = $this->encrypt($key, $value, $recipients, $config);
+            }
+        } finally {
+            unlink("{$this->directory}/{$config}");
         }
 
-        $this->write(array_combine(array_keys($values), $files));
+        File::writeAll(array_combine(array_map(fn (string $file) => "{$this->directory}/{$file}", array_keys($files)), $files));
     }
 
-    private function encrypt(string $key, string $value): string
+    private function encrypt(string $key, string $value, Recipients $recipients, string $config = Recipients::FILE): string
     {
-        if ($this->people() === []) {
-            throw new StoreFailed("Nobody can open [{$this->environment}] yet. Run: vendor/bin/keep grant {$this->environment} <public key>");
+        $people = $this->keysOf($recipients);
+
+        if ($people === []) {
+            throw new Locked("Nobody can open [{$this->environment}] yet. Run: vendor/bin/keep grant {$this->environment} <public key>");
         }
 
-        return $this->program->encrypt($this->directory, $this->file($key), json_encode([
+        $content = $this->program->encrypt($this->directory, $config, $this->file($key), json_encode([
             'name' => $this->fullName($key),
             'value' => $value,
         ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+
+        return $this->encryptedFor($content) === $people
+            ? $content
+            : throw new StoreFailed("SOPS didn't encrypt [{$this->file($key)}] for the people on the list, so nothing was changed.");
     }
 
     private function decrypt(string $key, string $content): string
@@ -201,14 +226,6 @@ final class SopsStore implements Shareable, Store
         }
 
         return $data['value'];
-    }
-
-    /** @param array<string, string> $files */
-    private function write(array $files): void
-    {
-        foreach ($files as $key => $content) {
-            File::write("{$this->directory}/{$this->file($key)}", $content);
-        }
     }
 
     /** @return list<array{id: string, date: string, author: string, content: ?string}> newest first */
@@ -232,14 +249,38 @@ final class SopsStore implements Shareable, Store
         return $process->isSuccessful() ? $process->getOutput() : null;
     }
 
-    /** @return list<string> public keys */
-    private function encryptedFor(string $key): array
+    /** @return list<string> the public keys on the list */
+    private function keysOf(Recipients $recipients): array
     {
-        $data = json_decode($this->content($key), true);
-        $keys = array_column($data['sops']['age'] ?? [], 'recipient');
+        $keys = array_keys($recipients->for($this->environment));
         sort($keys);
 
         return $keys;
+    }
+
+    /** @return list<string> the public keys an encrypted file is for */
+    private function encryptedFor(string $content): array
+    {
+        $settings = json_decode($content, true)['sops'] ?? [];
+        $keys = array_column($settings['age'] ?? [], 'recipient');
+
+        // SOPS can also encrypt for other kinds of keys, such as pgp or kms. Keep never does.
+        foreach (array_diff_key($settings, ['age' => true]) as $kind => $others) {
+            if (is_array($others) && $others !== []) {
+                $keys[] = $kind;
+            }
+        }
+
+        sort($keys);
+
+        return $keys;
+    }
+
+    /** @return list<string> what a folder in the project holds */
+    private function list(string $folder): array
+    {
+        // An unreadable folder must never look like an empty one: the parent's values would take over.
+        return @scandir("{$this->directory}/{$folder}") ?: throw new StoreFailed("Can't read the folder [{$folder}].");
     }
 
     private function content(string $key): string

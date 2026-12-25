@@ -70,11 +70,10 @@ final class DoctorCommand extends Command
         }
 
         $result['people'] = $environment->access()->people();
-        $outdated = $environment->access()->outdated();
+        $problem = $environment->accessProblem();
 
-        if ($outdated !== [] && $result['people'] !== []) {
-            $result['reason'] = trim(($result['reason'] ?? '')."\n".'These values in ['.$environment->name().'] are encrypted for other people than the list shows: '.implode(', ', $outdated)
-                .'. That can happen after a merge. Check the list of people, then have someone who can open them run: vendor/bin/keep grant '.$environment->name().' '.array_key_first($result['people']));
+        if ($problem !== null) {
+            $result['reason'] = trim(($result['reason'] ?? '')."\n".$problem);
         }
 
         return $result;

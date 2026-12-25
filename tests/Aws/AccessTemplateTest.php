@@ -73,8 +73,8 @@ it('is accepted by CloudFormation', function (string $store) {
         'Capabilities' => ['CAPABILITY_NAMED_IAM'],
     ]);
 
-    $aliases = array_column($sdk->createKms()->listAliases(['Limit' => 1000])['Aliases'], 'AliasName');
-    $policies = array_column($sdk->createIam()->listPolicies(['Scope' => 'Local', 'MaxItems' => 1000])['Policies'], 'PolicyName');
+    $aliases = iterator_to_array($sdk->createKms()->getPaginator('ListAliases')->search('Aliases[].AliasName'), false);
+    $policies = iterator_to_array($sdk->createIam()->getPaginator('ListPolicies', ['Scope' => 'Local'])->search('Policies[].PolicyName'), false);
 
     expect($aliases)->toContain("alias/keep/{$app}/production-us")
         ->and($policies)->toContain("keep-{$app}-production-read", "keep-{$app}-production-us-manage", "keep-{$app}-names");

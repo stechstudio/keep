@@ -77,6 +77,22 @@ describe('doctor', function () {
             ]]);
     });
 
+    it('knows who can open an environment that has no values yet', function () {
+        SopsProject::use('bob');
+
+        expect($this->console->run('doctor --env=local --json'))->toBe(1)
+            ->and(json_decode($this->console->out, true)['local']['access'])->toBe('locked')
+            ->and($this->console->err)->not->toContain('.keep/local/');
+    });
+
+    it('says when nobody can open an environment', function () {
+        $project = new SopsProject(['local']);
+        $console = new Console($project->directory, new ProjectStoreFactory);
+
+        expect($console->run('doctor --env=staging'))->toBe(1)
+            ->and($console->err)->toContain('grant staging');
+    });
+
     it('finds files a merge left behind, and says how to repair them', function () {
         $old = file_get_contents($this->project->path('staging/TOKEN.json'));
         $this->console->run('grant staging '.SopsProject::publicKey('bob'));
@@ -89,6 +105,29 @@ describe('doctor', function () {
 
         expect($this->console->run($repair[1]))->toBe(0)
             ->and($this->console->run('doctor --env=staging'))->toBe(0);
+    });
+});
+
+describe('check', function () {
+    it('fails for files that other people than the list shows can open, in a parent too', function () {
+        $project = new SopsProject;
+        $console = new Console($project->directory, new ProjectStoreFactory);
+        $console->run('set TOKEN --env=production --yes', stdin: 'one');
+        $old = file_get_contents($project->path('production/TOKEN.json'));
+        $project->store('production')->grant(SopsProject::publicKey('bob'), 'bob');
+
+        // Checking needs no key, so it can run anywhere.
+        SopsProject::use(null);
+        $console->run('set TOKEN --env=staging', stdin: 'one');
+        $console->run('set TOKEN --env=local', stdin: 'one');
+        expect($console->run('check'))->toBe(0);
+
+        file_put_contents($project->path('production/TOKEN.json'), $old);
+
+        expect($console->run('check --env=production-us'))->toBe(1)
+            ->and($console->err)->toContain('[production]')->toContain('TOKEN')->toContain('keep grant production')
+            ->and($console->run('check'))->toBe(1)
+            ->and(substr_count($console->err, 'keep grant production'))->toBe(1);
     });
 });
 
@@ -160,6 +199,16 @@ describe('init', function () {
         expect($this->console->run('init --app=acme --store=sops --environments=local'))->toBe(0)
             ->and($this->console->err)->toContain('age-keygen -o')->toContain('grant local')
             ->and(is_file($this->directory.'/'.Recipients::FILE))->toBeFalse();
+    });
+
+    it('will not reuse a list of people it finds without a project', function () {
+        $list = Recipients::load($this->directory)->with('production', SopsProject::publicKey('eve'), null);
+        $list->save();
+
+        expect($this->console->run('init --app=acme --store=sops --public-key='.SopsProject::publicKey('alice')))->toBe(1)
+            ->and($this->console->err)->toContain(Recipients::FILE)
+            ->and(is_file($this->directory.'/keep.json'))->toBeFalse()
+            ->and(Recipients::load($this->directory)->for('production'))->toHaveCount(1);
     });
 
     it('changes nothing when the public key is wrong', function () {

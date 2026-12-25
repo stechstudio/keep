@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use STS\Keep\Exceptions\KeepException;
 use STS\Keep\Exceptions\KeyNotFound;
 use STS\Keep\Exceptions\Locked;
+use STS\Keep\Exceptions\StoreFailed;
 use STS\Keep\Stores\Store;
 use STS\Keep\Stores\Version;
 
@@ -20,6 +21,9 @@ final class MemoryStore implements Store
     public bool $locked = false;
 
     public ?KeepException $failure = null;
+
+    /** How many more values it takes before it breaks. */
+    public ?int $failAfter = null;
 
     public function names(array $expected = []): array
     {
@@ -38,6 +42,11 @@ final class MemoryStore implements Store
     public function set(string $key, string $value): ?string
     {
         $this->open();
+
+        if ($this->failAfter !== null && $this->failAfter-- === 0) {
+            throw new StoreFailed('The store broke.');
+        }
+
         $versions = $this->versions[$key] ?? [];
         $this->versions[$key] = [new Version((string) (count($versions) + 1), $value, new DateTimeImmutable, 'tester'), ...$versions];
         ksort($this->versions);

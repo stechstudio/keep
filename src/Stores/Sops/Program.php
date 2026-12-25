@@ -27,11 +27,14 @@ final class Program
         return (new ExecutableFinder)->find('sops') ?? (is_executable(Installer::path()) ? Installer::path() : null);
     }
 
-    /** @param string $file its path inside the project, which decides who can open it */
-    public function encrypt(string $directory, string $file, string $content): string
+    /**
+     * @param  string  $config  the file that lists who can open what
+     * @param  string  $file  the path of the secret inside the project, which decides who can open it
+     */
+    public function encrypt(string $directory, string $config, string $file, string $content): string
     {
         $process = $this->run($directory, [
-            '--config', Recipients::FILE, 'encrypt', '--input-type', 'json', '--output-type', 'json', '--filename-override', $file,
+            '--config', $config, 'encrypt', '--input-type', 'json', '--output-type', 'json', '--filename-override', $file,
         ], $content);
 
         return $process->isSuccessful()

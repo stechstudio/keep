@@ -3,9 +3,12 @@
 use STS\Keep\Exceptions\KeyNotFound;
 use STS\Keep\Exceptions\Locked;
 use STS\Keep\Exceptions\StoreFailed;
+use STS\Keep\Lock;
+use STS\Keep\Stores\Sops\Program;
 use STS\Keep\Tests\Support\CommittingStore;
 use STS\Keep\Tests\Support\SopsProject;
 use STS\Keep\Tests\Support\StoreContract;
+use Symfony\Component\Process\Process;
 
 pest()->beforeEach(function () {
     if (SopsProject::missing()) {
@@ -31,6 +34,19 @@ describe('files', function () {
             ->and(json_decode($file, true)['sops']['age'][0]['recipient'])->toBe(SopsProject::publicKey('alice'))
             ->and(glob($this->project->path('production/*')))->toHaveCount(1);
     });
+
+    it('never takes a folder it cannot read for an empty one', function (string $folder) {
+        $this->project->store('production')->set('A', 'shared');
+        $this->project->store('production-us')->set('A', 'own');
+        chmod($this->project->path($folder), 0);
+
+        try {
+            expect(fn () => $this->project->keep()->environment('production-us')->values())->toThrow(StoreFailed::class, '.keep')
+                ->and(fn () => $this->project->keep()->environment('production-us')->names())->toThrow(StoreFailed::class, '.keep');
+        } finally {
+            chmod($this->project->path($folder), 0700);
+        }
+    })->with(['production-us', '']);
 
     it('lists names without a key', function () {
         $this->project->store()->set('A', '1');
@@ -99,7 +115,7 @@ describe('files', function () {
     it('needs someone who can open the environment before it writes', function () {
         $project = new SopsProject(['local']);
 
-        expect(fn () => $project->store('staging')->set('A', '1'))->toThrow(StoreFailed::class, 'keep grant staging')
+        expect(fn () => $project->store('staging')->set('A', '1'))->toThrow(Locked::class, 'keep grant staging')
             ->and(is_dir($project->path('staging')))->toBeFalse();
     });
 
@@ -249,10 +265,34 @@ describe('access', function () {
         expect(fn () => $try($this->project))->toThrow($exception)
             ->and(array_map(file_get_contents(...), [$this->project->path('.sops.yaml'), $this->project->path('production/A.json')]))->toBe($before);
     })->with([
-        'a mistyped key' => [fn ($project) => $project->store()->grant(substr(SopsProject::publicKey('bob'), 0, -1).'q', 'bob'), StoreFailed::class],
+        'a mistyped key' => [fn ($project) => $project->store()->grant(preg_replace_callback('/.$/', fn ($last) => $last[0] === 'q' ? 'p' : 'q', SopsProject::publicKey('bob')), 'bob'), StoreFailed::class],
         'an SSH key' => [fn ($project) => $project->store()->grant('ssh-ed25519 AAAA', 'bob'), StoreFailed::class],
         'a private key' => [fn ($project) => $project->store()->grant(SopsProject::privateKey('bob'), 'bob'), StoreFailed::class],
         'someone who is not on the list' => [fn ($project) => $project->store()->revoke('bob'), StoreFailed::class],
+        'a folder it cannot write to' => [function ($project) {
+            chmod($project->path('production'), 0500);
+
+            try {
+                $project->store()->grant(SopsProject::publicKey('bob'), 'bob');
+            } finally {
+                chmod($project->path('production'), 0700);
+            }
+        }, StoreFailed::class],
+        'a sops that encrypts for someone else' => [function ($project) {
+            $path = getenv('PATH');
+            $sops = Program::find();
+            $bin = temporaryDirectory();
+            $eve = SopsProject::publicKey('eve');
+            file_put_contents($bin.'/sops', "#!/bin/sh\ncase \"$*\" in *encrypt*) cat >/dev/null; echo '{\"sops\":{\"age\":[{\"recipient\":\"{$eve}\"}]}}';; *) exec '{$sops}' \"$@\";; esac\n");
+            chmod($bin.'/sops', 0700);
+            setVariable('PATH', $bin.':'.$path);
+
+            try {
+                $project->store()->grant(SopsProject::publicKey('bob'), 'bob');
+            } finally {
+                setVariable('PATH', $path);
+            }
+        }, StoreFailed::class],
         'the last person' => [fn ($project) => $project->store()->revoke('alice'), StoreFailed::class],
         'someone who cannot open it' => [function ($project) {
             SopsProject::use('bob');
@@ -280,6 +320,32 @@ describe('access', function () {
 
         $store->grant(SopsProject::publicKey('bob'), 'bob');
         expect($store->outdated())->toBe([]);
+    });
+
+    it('notices a file that something other than an age key can open', function () {
+        $path = $this->project->path('production/A.json');
+        $file = json_decode(file_get_contents($path), true);
+        $file['sops']['pgp'] = [['fp' => 'ABC']];
+        file_put_contents($path, json_encode($file));
+
+        expect($this->project->store()->outdated())->toBe(['A']);
+    });
+
+    it('waits while another Keep changes the project', function () {
+        $keep = fn (string $command) => new Process([PHP_BINARY, dirname(__DIR__, 2).'/bin/keep', ...explode(' ', $command), '--env=production', '--yes'], $this->project->directory, input: 'x');
+        $set = $keep('set C');
+        $delete = $keep('delete A');
+
+        Lock::on($this->project->directory, function () use ($set, $delete) {
+            $set->start();
+            $delete->start();
+            usleep(700_000);
+
+            expect($this->project->store()->names())->toBe(['A', 'B']);
+        });
+
+        expect([$set->wait(), $delete->wait()])->toBe([0, 0])
+            ->and($this->project->store()->names())->toBe(['B', 'C']);
     });
 
     it('repairs files that a removed person can still open', function () {

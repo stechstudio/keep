@@ -37,7 +37,12 @@ final class Environment
     /** Reads this environment alone, to find out whether this login can. */
     public function ensureOpen(): void
     {
-        $this->store()->read($this->expected());
+        $store = $this->store();
+        $store->read($this->expected());
+
+        if ($store instanceof Shareable) {
+            $store->ensureMember();
+        }
     }
 
     /** @return array<string, Value> */
@@ -128,12 +133,10 @@ final class Environment
         return $values;
     }
 
-    /** Lists a key in keep.json without giving it a value. */
-    public function register(string $key): void
+    /** Lists keys in keep.json without giving them a value. */
+    public function register(string ...$keys): void
     {
-        if (! isset($this->project->keys()[$key])) {
-            $this->project->addKey(new KeyRule($key));
-        }
+        $this->project->addKeys(...array_map(fn (string $key) => new KeyRule($key), $keys));
     }
 
     /**
@@ -146,26 +149,29 @@ final class Environment
     }
 
     /**
-     * Stores the value, then lists the key in keep.json if it's new or a rule is given.
+     * Stores the value, then lists the key in keep.json if it's new.
      *
+     * @param  KeyRule|null  $rule  settings for a new key; one that's already listed keeps its own
      * @return string|null something the person should know, such as a cost
      */
     public function set(string $key, string $value, ?KeyRule $rule = null): ?string
     {
-        $rule ??= $this->project->keys()[$key] ?? new KeyRule($key);
+        $rule ??= new KeyRule($key);
         array_map($this->project->environment(...), $rule->only);
+        $this->ensureStorable($key, $value);
 
+        $note = $this->store()->set($key, $value);
+        $this->project->addKeys($rule);
+
+        return $note;
+    }
+
+    /** Refuses a value that can't reach an app unchanged. */
+    public function ensureStorable(string $key, string $value): void
+    {
         if (! mb_check_encoding($value, 'UTF-8') || str_contains($value, "\0")) {
             throw new UnwritableValue("The value for [{$key}] isn't plain text. Encode it first, for example with base64.");
         }
-
-        $note = $this->store()->set($key, $value);
-
-        if ($rule != ($this->project->keys()[$key] ?? null)) {
-            $this->project->addKey($rule);
-        }
-
-        return $note;
     }
 
     /** What a person should know before they delete a value. */
@@ -229,6 +235,17 @@ final class Environment
         return $store instanceof Shareable
             ? $store
             : throw new StoreFailed('AWS decides who can open an environment in this project. Run keep access:template, then give each person a policy from it.');
+    }
+
+    /** What's wrong with who can open this environment's files, in stores where Keep holds that list. */
+    public function accessProblem(): ?string
+    {
+        $store = $this->store();
+        $people = $store instanceof Shareable ? $store->people() : [];
+        $outdated = $store instanceof Shareable && $people !== [] ? $store->outdated() : [];
+
+        return $outdated === [] ? null : "These values in [{$this->name()}] are encrypted for other people than the list shows: ".implode(', ', $outdated)
+            .". That can happen after a merge. Check the list of people, then have someone who can open them run: vendor/bin/keep grant {$this->name()} ".array_key_first($people);
     }
 
     private function notHere(string $key): KeyNotFound

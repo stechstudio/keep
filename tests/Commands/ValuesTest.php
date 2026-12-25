@@ -9,6 +9,19 @@ beforeEach(function () {
 
 afterEach(fn () => putenv('KEEP_ENV'));
 
+it('will not change the settings of a key the project already has', function () {
+    $this->console->run('set A --env=local', stdin: 'x');
+    $before = file_get_contents($this->console->directory.'/keep.json');
+
+    foreach (['--plain', '--optional', '--only=local'] as $option) {
+        expect($this->console->run("set A --env=local {$option}", stdin: 'y'))->toBe(1)
+            ->and($this->console->err)->toContain('every environment')->toContain('keep.json');
+    }
+
+    expect(file_get_contents($this->console->directory.'/keep.json'))->toBe($before)
+        ->and(($this->store)('local')->read())->toBe(['A' => 'x']);
+});
+
 it('sets a value from standard input', function () {
     expect($this->console->run('set STRIPE_SECRET --env=local', stdin: "sk_test_1\n"))->toBe(0)
         ->and(($this->store)('local')->read())->toBe(['STRIPE_SECRET' => 'sk_test_1'])

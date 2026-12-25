@@ -6,6 +6,7 @@ namespace STS\Keep\Stores\Sops;
 
 use STS\Keep\Exceptions\InvalidProject;
 use STS\Keep\Exceptions\StoreFailed;
+use STS\Keep\File;
 
 /**
  * Who can open each environment, kept in .keep/.sops.yaml.
@@ -121,15 +122,17 @@ final readonly class Recipients
         ];
     }
 
-    public function save(): void
+    public function toJson(): string
     {
         $data = $this->toArray();
         $data['people'] = (object) $data['people'];
 
-        File::write(
-            $this->directory.'/'.self::FILE,
-            json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)."\n",
-        );
+        return json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)."\n";
+    }
+
+    public function save(): void
+    {
+        File::write($this->directory.'/'.self::FILE, $this->toJson());
     }
 
     private static function isPublicKey(mixed $key): bool

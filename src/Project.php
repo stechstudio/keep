@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace STS\Keep;
 
+use Closure;
 use JsonException;
 use stdClass;
 use STS\Keep\Cloud\Link;
@@ -26,7 +27,7 @@ final class Project
         public readonly string $directory,
         public readonly string $app,
         public readonly string $store,
-        private readonly stdClass $data,
+        private stdClass $data,
     ) {
         $this->readEnvironments();
         $this->readKeys();
@@ -48,14 +49,17 @@ final class Project
     /** @param array<string, mixed> $data */
     public static function create(string $directory, array $data): self
     {
-        if (is_file($directory.'/'.self::FILE)) {
-            throw new InvalidProject("[{$directory}] already has a ".self::FILE.'.');
-        }
-
         $project = self::fromJson($directory, json_encode($data, JSON_THROW_ON_ERROR));
-        $project->save();
 
-        return $project;
+        return Lock::on($directory, function () use ($directory, $project) {
+            if (is_file($directory.'/'.self::FILE)) {
+                throw new InvalidProject("[{$directory}] already has a ".self::FILE.'.');
+            }
+
+            File::write($directory.'/'.self::FILE, $project->toJson());
+
+            return $project;
+        });
     }
 
     /** @return array<string, EnvironmentDefinition> */
@@ -77,25 +81,62 @@ final class Project
         return $this->keys;
     }
 
-    public function addKey(KeyRule $rule): void
+    /** Lists the keys that aren't listed yet. The others keep their settings. */
+    public function addKeys(KeyRule ...$rules): void
     {
-        array_map($this->environment(...), $rule->only);
+        $this->change(function (self $latest) use ($rules) {
+            foreach ($rules as $rule) {
+                $latest->data->keys->{$rule->name} ??= (object) $rule->toArray();
+            }
+        });
+    }
 
-        $keys = get_object_vars($this->data->keys);
-        $keys[$rule->name] = (object) $rule->toArray();
-        ksort($keys);
-
-        $this->data->keys = (object) $keys;
-        $this->readKeys();
-        $this->save();
+    /** Gives a key new settings, for every environment. */
+    public function changeKey(KeyRule $rule): void
+    {
+        $this->change(function (self $latest) use ($rule) {
+            $settings = $latest->data->keys->{$rule->name} ?? [];
+            $notes = array_diff_key((array) $settings, ['plain' => true, 'optional' => true, 'only' => true]);
+            $latest->data->keys->{$rule->name} = (object) [...$rule->toArray(), ...$notes];
+        });
     }
 
     public function removeKey(string $name): void
     {
-        unset($this->data->keys->{$name});
+        $this->change(function (self $latest) use ($name) {
+            unset($latest->data->keys->{$name});
+        });
+    }
 
-        $this->readKeys();
-        $this->save();
+    /**
+     * Changes the file as it is now, not as it was when this was read.
+     *
+     * @param  Closure(self): void  $change
+     */
+    private function change(Closure $change): void
+    {
+        Lock::on($this->directory, function () use ($change) {
+            $path = $this->directory.'/'.self::FILE;
+            $json = (string) @file_get_contents($path);
+            $latest = self::fromJson($this->directory, $json);
+
+            $change($latest);
+
+            $keys = get_object_vars($latest->data->keys);
+            ksort($keys);
+            $latest->data->keys = (object) $keys;
+            $latest->readKeys();
+
+            $content = $latest->toJson();
+
+            if ($content !== $json) {
+                File::write($path, $content);
+            }
+
+            $this->data = $latest->data;
+            $this->environments = $latest->environments;
+            $this->keys = $latest->keys;
+        });
     }
 
     private static function fromJson(string $directory, string $json): self
@@ -122,18 +163,21 @@ final class Project
         }
 
         // PHP writes an empty map as a list, so accept both.
-        $data->keys = ($data->keys ?? []) === [] ? new stdClass : $data->keys;
+        if (($data->keys ?? null) === []) {
+            $data->keys = new stdClass;
+        }
+
+        // Without this list, nothing would be required, so don't guess that it's empty.
+        if (! ($data->keys ?? null) instanceof stdClass) {
+            throw new InvalidProject(self::FILE.' must list the keys your app needs under "keys". Use {} if there are none yet.');
+        }
 
         return new self($directory, $app, $store, $data);
     }
 
-    private function save(): void
+    private function toJson(): string
     {
-        $json = json_encode($this->data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-
-        if (@file_put_contents($this->directory.'/'.self::FILE, $json."\n", LOCK_EX) === false) {
-            throw new InvalidProject("Can't write to [{$this->directory}/".self::FILE.'].');
-        }
+        return json_encode($this->data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)."\n";
     }
 
     private function readEnvironments(): void
@@ -173,9 +217,8 @@ final class Project
             $this->environments[$name] = new EnvironmentDefinition(
                 name: $name,
                 parent: $parentName,
-                protected: $this->flag($name, $settings, 'protected')
-                    ?? $this->flag($name, $parent, 'protected')
-                    ?? false,
+                // A child shows and changes what its parent protects, so it can't opt out.
+                protected: in_array(true, [$this->flag($name, $settings, 'protected'), $this->flag($name, $parent, 'protected')], true),
                 deployable: $this->flag($name, $settings, 'deployable') ?? true,
                 region: $this->text($name, $settings, 'region')
                     ?? $this->text($name, $parent, 'region')
@@ -190,10 +233,6 @@ final class Project
 
     private function readKeys(): void
     {
-        if (! $this->data->keys instanceof stdClass) {
-            throw new InvalidProject('keys must hold a JSON object.');
-        }
-
         $this->keys = [];
 
         foreach (get_object_vars($this->data->keys) as $name => $settings) {

@@ -157,6 +157,25 @@ describe('import', function () {
             ->and($this->console->out.$this->console->err)->toContain('EMPTY')->toContain('DOTTED.NAME')->not->toContain('hunter2');
     });
 
+    it('checks every value before it stores one', function () {
+        file_put_contents($this->directory.'/old.env', "A=fine\nB=\"\xff\"\n");
+        $before = file_get_contents($this->directory.'/keep.json');
+
+        expect(($this->import)('--env=local'))->toBe(1)
+            ->and($this->console->err)->toContain('[B]')
+            ->and(($this->store)('local')->names())->toBe([])
+            ->and(file_get_contents($this->directory.'/keep.json'))->toBe($before);
+    });
+
+    it('says what it stored when the store fails halfway', function () {
+        ($this->store)('local')->failAfter = 1;
+
+        expect(($this->import)('--env=local'))->toBe(1)
+            ->and($this->console->err)->toContain('Stored before that: A.')->toContain('Not stored: B, C.')->toContain('again')
+            ->and(($this->store)('local')->names())->toBe(['A'])
+            ->and(array_keys($this->console->project()->keys()))->toBe(['A', 'B', 'C', 'EMPTY']);
+    });
+
     it('leaves out what the parent already has', function () {
         expect(($this->import)('--env=production-us --yes'))->toBe(0)
             ->and(($this->store)('production-us')->names())->toBe(['B', 'C']);

@@ -79,6 +79,11 @@ final class InitCommand extends Command
     /** @return list<string> what to do next */
     private function useSops(string $app): array
     {
+        // It could name people nobody remembers, and they would get to read everything.
+        if (is_file($this->keep->directory.'/'.Recipients::FILE)) {
+            throw new CommandFailed('There is no '.Project::FILE.' here, but there is a '.Recipients::FILE.', which says who can open secrets. If this project used Keep before, bring '.Project::FILE.' back from git. To start over, move the .keep folder away first.');
+        }
+
         $environments = $this->environments();
         $publicKey = $this->input->getOption('public-key')
             ?? Key::publicKeyHere()

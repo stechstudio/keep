@@ -22,9 +22,9 @@ final class SetCommand extends Command
             ->addEnvironmentOption()
             ->addYesOption()
             ->addOption('blank', null, InputOption::VALUE_NONE, 'Set an empty value')
-            ->addOption('plain', null, InputOption::VALUE_NONE, "The value isn't a secret, so show it")
-            ->addOption('optional', null, InputOption::VALUE_NONE, "Don't stop a deploy when the key has no value")
-            ->addOption('only', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Expect the key only in this environment. Repeat it for more', suggestedValues: $this->environmentNames());
+            ->addOption('plain', null, InputOption::VALUE_NONE, "For a new key: the value isn't a secret, so show it")
+            ->addOption('optional', null, InputOption::VALUE_NONE, "For a new key: don't stop a deploy when it has no value")
+            ->addOption('only', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'For a new key: expect it only in this environment. Repeat it for more', suggestedValues: $this->environmentNames());
     }
 
     protected function handle(): int
@@ -34,8 +34,13 @@ final class SetCommand extends Command
         }
 
         $key = (string) $this->input->getArgument('key');
-        $listed = $this->keep->project()->keys()[$key] ?? null;
-        $rule = $this->rule($listed ?? new KeyRule($key));
+        $rule = $this->rule($key);
+        $listed = isset($this->keep->project()->keys()[$key]);
+
+        if ($listed && $rule->toArray() !== []) {
+            throw new CommandFailed("[{$key}] is already in keep.json, and its settings count for every environment. To change them, edit keep.json or use keep ui.");
+        }
+
         $environment = $this->environment();
 
         $this->confirmProtected($environment, "set [{$key}]");
@@ -44,20 +49,20 @@ final class SetCommand extends Command
 
         $this->note("Set [{$key}] in [{$environment->name()}].");
 
-        if ($rule != $listed) {
+        if (! $listed) {
             $this->note('Updated keep.json. Commit the change.');
         }
 
         return self::SUCCESS;
     }
 
-    private function rule(KeyRule $current): KeyRule
+    private function rule(string $key): KeyRule
     {
         return new KeyRule(
-            name: $current->name,
-            plain: $this->input->getOption('plain') || $current->plain,
-            optional: $this->input->getOption('optional') || $current->optional,
-            only: $this->input->getOption('only') ?: $current->only,
+            name: $key,
+            plain: (bool) $this->input->getOption('plain'),
+            optional: (bool) $this->input->getOption('optional'),
+            only: $this->input->getOption('only'),
         );
     }
 

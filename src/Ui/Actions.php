@@ -172,7 +172,7 @@ final readonly class Actions
     {
         $key = $fields->text('key');
 
-        $this->keep->project()->addKey($this->ruleFrom($key, $fields));
+        $this->keep->project()->changeKey($this->ruleFrom($key, $fields));
         ($this->log)("Changed [{$key}] in keep.json.");
 
         return ['note' => null, 'project_changed' => true];

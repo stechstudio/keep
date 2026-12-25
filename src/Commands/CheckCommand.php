@@ -29,13 +29,32 @@ final class CheckCommand extends Command
         // Look at them all, so one run reports every problem.
         $failed = array_filter($environments, fn (Environment $environment) => ! $this->passes($environment));
 
-        if ($failed !== []) {
+        $problems = $this->accessProblems($environments);
+        array_map($this->fail(...), $problems);
+
+        if ($failed !== [] || $problems !== []) {
             return self::FAILURE;
         }
 
         $this->note('Every required key has a value.');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * @param  array<Environment>  $environments
+     * @return array<string> one for each environment with files the wrong people can open
+     */
+    private function accessProblems(array $environments): array
+    {
+        $all = [];
+
+        foreach ($environments as $environment) {
+            $all[$environment->name()] = $environment;
+            $all += $environment->parent === null ? [] : [$environment->parent->name() => $environment->parent];
+        }
+
+        return array_filter(array_map(fn (Environment $environment) => $environment->accessProblem(), $all));
     }
 
     private function passes(Environment $environment): bool

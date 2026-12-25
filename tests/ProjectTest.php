@@ -3,6 +3,7 @@
 use STS\Keep\Exceptions\InvalidProject;
 use STS\Keep\KeyRule;
 use STS\Keep\Project;
+use Symfony\Component\Process\Process;
 
 it('finds the project file from a folder inside the project', function () {
     $directory = projectDirectory();
@@ -44,6 +45,8 @@ it('names the problem in a bad project file', function (array $overrides, string
     'two levels of parents' => [['environments' => [
         'a' => [], 'b' => ['extends' => 'a'], 'c' => ['extends' => 'b'],
     ]], 'one level'],
+    'no keys' => [['keys' => null], 'keys'],
+    'keys of the wrong type' => [['keys' => 'A'], 'keys'],
     'key name' => [['keys' => ['BAD-KEY' => []]], 'BAD-KEY'],
     'unknown environment in only' => [['keys' => ['A' => ['only' => ['prod']]]], 'prod'],
 ]);
@@ -62,6 +65,15 @@ it('gives a child the settings of its parent unless it has its own', function ()
         ->and($ca->region)->toBe('ca-central-1')
         ->and($project->environment('production')->deployable)->toBeFalse()
         ->and($project->environment('local')->protected)->toBeFalse();
+});
+
+it('keeps a child protected when its parent is', function () {
+    $project = Project::find(projectDirectory(['environments' => [
+        'production' => ['protected' => true],
+        'production-eu' => ['extends' => 'production', 'protected' => false],
+    ]]));
+
+    expect($project->environment('production-eu')->protected)->toBeTrue();
 });
 
 it('takes region and account from the parent before the project', function () {
@@ -98,7 +110,7 @@ it('knows where a key is required', function (array $rule, array $expected) {
 it('saves a new key without disturbing the rest of the file', function () {
     $directory = projectDirectory(['notes' => 'https://example.com/a', 'keys' => ['ZED' => ['plain' => true, 'why' => 'x']]]);
 
-    Project::find($directory)->addKey(new KeyRule('ALPHA', only: ['staging']));
+    Project::find($directory)->addKeys(new KeyRule('ALPHA', only: ['staging']));
 
     $json = (string) file_get_contents($directory.'/keep.json');
     $data = json_decode($json, true);
@@ -113,7 +125,7 @@ it('saves a new key without disturbing the rest of the file', function () {
 it('writes a key without rules as an empty object', function () {
     $directory = projectDirectory();
     $project = Project::find($directory);
-    $project->addKey(new KeyRule('ALPHA'));
+    $project->addKeys(new KeyRule('ALPHA'));
 
     expect(file_get_contents($directory.'/keep.json'))->toContain('"ALPHA": {}')
         ->and(Project::find($directory)->keys())->toHaveKey('ALPHA');
@@ -122,6 +134,56 @@ it('writes a key without rules as an empty object', function () {
 
     expect(file_get_contents($directory.'/keep.json'))->toContain('"keys": {}')
         ->and(Project::find($directory)->keys())->toBe([]);
+});
+
+it('keeps what someone else changed in the meantime', function () {
+    $directory = projectDirectory(['keys' => ['GONE' => (object) [], 'KEPT' => ['plain' => true, 'why' => 'x']]]);
+    $mine = Project::find($directory);
+    $theirs = Project::find($directory);
+
+    $theirs->addKeys(new KeyRule('THEIRS', optional: true));
+    $theirs->removeKey('GONE');
+    $mine->addKeys(new KeyRule('MINE'), new KeyRule('THEIRS'), new KeyRule('KEPT'));
+
+    expect(json_decode((string) file_get_contents($directory.'/keep.json'), true)['keys'])
+        ->toBe(['KEPT' => ['plain' => true, 'why' => 'x'], 'MINE' => [], 'THEIRS' => ['optional' => true]])
+        ->and(array_keys($mine->keys()))->toBe(['KEPT', 'MINE', 'THEIRS'])
+        ->and($mine->keys()['THEIRS']->optional)->toBeTrue();
+});
+
+it('loses nothing when several processes add keys at once', function () {
+    $directory = projectDirectory();
+    $code = 'require $argv[1]; foreach (range(1, 10) as $i) { STS\Keep\Project::find($argv[2])->addKeys(new STS\Keep\KeyRule("KEY_{$argv[3]}_{$i}")); }';
+    $processes = array_map(fn (int $i) => new Process([PHP_BINARY, '-r', $code, '--', dirname(__DIR__).'/vendor/autoload.php', $directory, (string) $i]), range(1, 6));
+
+    array_map(fn (Process $process) => $process->start(), $processes);
+    array_map(fn (Process $process) => $process->wait(), $processes);
+
+    expect(array_map(fn (Process $process) => $process->getErrorOutput().$process->getOutput(), $processes))->toBe(array_fill(0, 6, ''))
+        ->and(Project::find($directory)->keys())->toHaveCount(60)
+        ->and(scandir($directory))->toBe(['.', '..', 'keep.json']);
+});
+
+it('changes the settings of a key and keeps your notes about it', function () {
+    $directory = projectDirectory(['keys' => ['A' => ['plain' => true, 'only' => ['local'], 'why' => 'x']]]);
+
+    Project::find($directory)->changeKey(new KeyRule('A', optional: true));
+
+    expect(json_decode((string) file_get_contents($directory.'/keep.json'), true)['keys'])->toEqual(['A' => ['why' => 'x', 'optional' => true]]);
+});
+
+it('keeps the permissions of the project file and follows a link to it', function () {
+    $directory = projectDirectory();
+    chmod($directory.'/keep.json', 0664);
+    rename($directory.'/keep.json', $directory.'/real.json');
+    symlink($directory.'/real.json', $directory.'/keep.json');
+
+    Project::find($directory)->addKeys(new KeyRule('A'));
+    clearstatcache();
+
+    expect(is_link($directory.'/keep.json'))->toBeTrue()
+        ->and(file_get_contents($directory.'/real.json'))->toContain('"A": {}')
+        ->and(fileperms($directory.'/real.json') & 0777)->toBe(0664);
 });
 
 it('creates a project file and refuses to replace one', function () {

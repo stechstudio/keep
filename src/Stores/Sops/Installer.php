@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace STS\Keep\Stores\Sops;
 
 use STS\Keep\Exceptions\StoreFailed;
+use STS\Keep\File;
 
 /** Downloads one known version of SOPS and refuses anything else. */
 final readonly class Installer

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace STS\Keep;
 
+use STS\Keep\Exceptions\KeepException;
+use STS\Keep\Exceptions\StoreFailed;
+
 /** What importing a .env file into an environment would do. */
 final readonly class ImportPlan
 {
@@ -58,16 +61,35 @@ final readonly class ImportPlan
         );
     }
 
-    /** @return list<string> things the person should know, such as a cost */
+    /**
+     * Lists every name first, so a key that couldn't be stored shows up as missing.
+     *
+     * @return list<string> things the person should know, such as a cost
+     */
     public function apply(Environment $environment): array
     {
-        $notes = [];
-
         foreach ($this->set as $key => $value) {
-            $notes[] = $environment->set($key, $value);
+            $environment->ensureStorable($key, $value);
         }
 
-        array_map($environment->register(...), [...$this->same, ...$this->different, ...$this->blank]);
+        $environment->register(...array_keys($this->set), ...$this->same, ...$this->different, ...$this->blank);
+
+        $notes = [];
+        $stored = [];
+
+        foreach ($this->set as $key => $value) {
+            try {
+                $notes[] = $environment->set($key, $value);
+            } catch (KeepException $e) {
+                $left = array_diff(array_keys($this->set), $stored);
+
+                throw new StoreFailed($e->getMessage()
+                    .($stored === [] ? '' : ' Stored before that: '.implode(', ', $stored).'.')
+                    .' Not stored: '.implode(', ', $left).'. When the problem is solved, run the same import again.', previous: $e);
+            }
+
+            $stored[] = $key;
+        }
 
         return array_values(array_filter($notes));
     }
