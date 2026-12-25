@@ -6,6 +6,7 @@ namespace STS\Keep\Tests\Support;
 
 use Laravel\Prompts\Prompt;
 use STS\Keep\Application;
+use STS\Keep\Cloud\Client;
 use STS\Keep\Keep;
 use STS\Keep\Project;
 use STS\Keep\Stores\StoreFactory;
@@ -24,7 +25,7 @@ final class Console
 
     public string $err = '';
 
-    public function __construct(public string $directory, private readonly ?StoreFactory $factory = null)
+    public function __construct(public string $directory, private readonly ?StoreFactory $factory = null, private readonly ?Client $cloud = null)
     {
         $this->stores = new MemoryStores;
     }
@@ -64,7 +65,7 @@ final class Console
             }
         };
 
-        $application = new Application(new Keep($this->directory, $this->factory ?? $this->stores));
+        $application = new Application(new Keep($this->directory, $this->factory ?? $this->stores, $this->cloud ?? FakeCloud::unreachable()));
         $application->setAutoExit(false);
         $code = $application->run($input, $output);
 

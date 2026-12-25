@@ -6,6 +6,7 @@ namespace STS\Keep;
 
 use JsonException;
 use stdClass;
+use STS\Keep\Cloud\Link;
 use STS\Keep\Exceptions\InvalidProject;
 
 /** The project's keep.json. */
@@ -182,6 +183,7 @@ final class Project
                 account: $this->text($name, $settings, 'account')
                     ?? $this->text($name, $parent, 'account')
                     ?? $this->text(self::FILE, $project, 'account'),
+                cloud: $this->cloud($name, $settings['cloud'] ?? null),
             );
         }
     }
@@ -213,6 +215,18 @@ final class Project
                 only: $only,
             );
         }
+    }
+
+    private function cloud(string $name, mixed $settings): ?Link
+    {
+        $app = $settings instanceof stdClass ? $settings->app ?? null : null;
+        $environment = $settings instanceof stdClass ? $settings->environment ?? null : null;
+
+        return match (true) {
+            $settings === null => null,
+            is_string($app) && $app !== '' && is_string($environment) && $environment !== '' => new Link($app, $environment),
+            default => throw new InvalidProject("cloud must hold an app and an environment for [{$name}]."),
+        };
     }
 
     /** @return array<string, mixed> */

@@ -31,6 +31,7 @@ final class Application extends Console
             new Commands\HistoryCommand($keep),
             new Commands\RestoreCommand($keep),
             new Commands\ExportCommand($keep),
+            new Commands\PushCommand($keep),
             new Commands\RunCommand($keep),
             new Commands\ImportCommand($keep),
         ]);

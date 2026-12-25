@@ -1,0 +1,240 @@
+<?php
+
+use STS\Keep\Exceptions\InvalidProject;
+use STS\Keep\Project;
+use STS\Keep\Tests\Support\Console;
+use STS\Keep\Tests\Support\FakeCloud;
+
+beforeEach(function () {
+    $this->cloud = new FakeCloud(['SAME' => 'same', 'CHANGED' => 'old-value', 'BY_HAND' => 'theirs']);
+    $this->console = new Console(
+        projectDirectory([
+            'environments' => [
+                'staging' => (object) [],
+                'production' => ['protected' => true, 'cloud' => ['app' => 'acme', 'environment' => 'production']],
+                'production-eu' => ['extends' => 'production'],
+            ],
+            'keys' => ['SAME' => (object) []],
+        ]),
+        cloud: $this->cloud->client(),
+    );
+    $this->store = $this->console->stores->store('production');
+    $this->store->set('SAME', 'same');
+    $this->store->set('CHANGED', 'new-value');
+    $this->store->set('ADDED', "two\nlines");
+});
+
+afterEach(fn () => setVariable('LARAVEL_CLOUD_TOKEN', null));
+
+describe('sending', function () {
+    it('sends what is new or different and leaves the rest alone', function () {
+        expect($this->console->run('push --env=production --yes'))->toBe(0)
+            ->and($this->cloud->variables())->toBe(['SAME' => 'same', 'CHANGED' => 'new-value', 'BY_HAND' => 'theirs', 'ADDED' => "two\nlines"])
+            ->and($this->cloud->changesSent())->toHaveCount(1)
+            ->and($this->cloud->changesSent()[0]['body'])->toBe(['method' => 'set', 'variables' => [
+                ['key' => 'ADDED', 'value' => "two\nlines"],
+                ['key' => 'CHANGED', 'value' => 'new-value'],
+            ]])
+            ->and($this->console->out)->toBe("Add ADDED\nChange CHANGED\n")
+            ->and($this->console->err)->toContain('BY_HAND')->toContain('--prune')->toContain('Deploy');
+    });
+
+    it('never prints a value', function () {
+        $this->console->run('push --env=production --yes --prune');
+
+        expect($this->console->out.$this->console->err)->not->toContain('new-value')->not->toContain('old-value')->not->toContain('theirs');
+    });
+
+    it('sends nothing on a dry run', function () {
+        expect($this->console->run('push --env=production --dry-run'))->toBe(0)
+            ->and($this->console->out)->toBe("Add ADDED\nChange CHANGED\n")
+            ->and($this->cloud->changesSent())->toBe([]);
+    });
+
+    it('does nothing the second time', function () {
+        $this->console->run('push --env=production --yes');
+
+        expect($this->console->run('push --env=production'))->toBe(0)
+            ->and($this->console->out)->toBe('')
+            ->and($this->console->err)->toContain('already')
+            ->and($this->cloud->changesSent())->toHaveCount(1);
+    });
+
+    it('sends blank values', function () {
+        $this->store->set('BLANK', '');
+
+        expect($this->console->run('push --env=production --yes'))->toBe(0)
+            ->and($this->cloud->variables()['BLANK'])->toBe('');
+    });
+});
+
+describe('asking first', function () {
+    it('asks before it changes a protected environment', function () {
+        expect($this->console->run('push --env=production'))->toBe(1)
+            ->and($this->console->err)->toContain('--yes')
+            ->and($this->cloud->changesSent())->toBe([])
+            ->and($this->console->run('push --env=production', keys: [...str_split('production'), "\n"]))->toBe(0)
+            ->and($this->cloud->changesSent())->toHaveCount(1);
+    });
+
+    it('removes what only Cloud has when told to, after asking', function () {
+        expect($this->console->run('push --env=production --prune'))->toBe(1)
+            ->and($this->console->out)->toContain('Remove BY_HAND')
+            ->and($this->cloud->changesSent())->toBe([])
+            ->and($this->console->run('push --env=production --prune --yes'))->toBe(0)
+            ->and($this->cloud->variables())->not->toHaveKey('BY_HAND')->toHaveKey('ADDED');
+    });
+
+    it('asks before it removes something even when the environment is not protected', function () {
+        $data = projectData(['environments' => ['staging' => ['cloud' => ['app' => 'Acme Shop', 'environment' => 'production']]]]);
+        file_put_contents($this->console->directory.'/keep.json', json_encode($data));
+
+        expect($this->console->run('push --env=staging --prune'))->toBe(1)
+            ->and($this->console->err)->toContain('--yes')
+            ->and($this->console->run('push --env=staging'))->toBe(0)
+            ->and($this->console->err)->toContain('BY_HAND');
+    });
+});
+
+describe('stopping', function () {
+    afterEach(function () {
+        expect($this->cloud->changesSent())->toBe([]);
+    });
+
+    it('stops when a required key has no value', function () {
+        $this->store->delete('SAME');
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('SAME');
+    });
+
+    it('stops when it would not fit', function () {
+        $this->store->set('BIG', str_repeat('x', 24_990));
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('25,000');
+    });
+
+    it('explains how to connect an environment, and does not inherit the connection', function () {
+        expect($this->console->run('push --env=production-eu --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('"cloud"')->toContain('production-eu');
+    });
+
+    it('explains how to sign in', function () {
+        setVariable('LARAVEL_CLOUD_TOKEN', null);
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('LARAVEL_CLOUD_TOKEN')->toContain('cloud auth');
+    });
+
+    it('says when the token is refused', function () {
+        setVariable('LARAVEL_CLOUD_TOKEN', 'stale-token');
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('refused')->not->toContain('stale-token');
+    });
+
+    it('names what it could not find', function (array $cloud, string $says) {
+        file_put_contents($this->console->directory.'/keep.json', json_encode(projectData(['environments' => ['staging' => ['cloud' => $cloud]]])));
+
+        expect($this->console->run('push --env=staging'))->toBe(1)
+            ->and($this->console->err)->toContain($says);
+    })->with([
+        'the app' => [['app' => 'nope', 'environment' => 'production'], '[nope]'],
+        'the environment' => [['app' => 'acme', 'environment' => 'nope'], 'main, production'],
+    ]);
+
+    it('says what went wrong at the other end', function (int $status, array|string $body, string $says, array $headers = []) {
+        $this->cloud->answer('GET /api/applications', $status, $body, ...$headers);
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain($says);
+    })->with([
+        'too many requests' => [429, [], '30 seconds', ['Retry-After: 30']],
+        'an outage' => [503, '<html>', '503'],
+        'something else than JSON' => [200, '<html>', 'expect'],
+        'a redirect' => [302, [], '302', ['Location: http://127.0.0.1:1/']],
+        'a next page somewhere else' => [200, ['data' => [], 'links' => ['next' => 'https://example.com/api/applications']], 'expect'],
+    ]);
+
+    it('says when it cannot connect', function () {
+        $console = new Console($this->console->directory, $this->console->stores);
+
+        expect($console->run('push --env=production --yes'))->toBe(1)
+            ->and($console->err)->toContain("Couldn't reach Laravel Cloud");
+    });
+});
+
+describe('checking', function () {
+    it('names the keys Cloud stored differently', function () {
+        $this->store->set('PADDED', ' padded ');
+        $this->cloud->change(['trims' => true]);
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('PADDED')->not->toContain('ADDED,')->not->toContain('padded ');
+    });
+
+    it('names the keys Cloud refuses, without its message', function () {
+        $this->cloud->answer('POST /api/environments/app-2-production/variables', 422, [
+            'message' => 'new-value is bad', 'errors' => ['variables.1.value' => ['new-value is bad']],
+        ]);
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('CHANGED')->not->toContain('ADDED')->not->toContain('new-value');
+    });
+});
+
+describe('the login', function () {
+    beforeEach(function () {
+        setVariable('LARAVEL_CLOUD_TOKEN', null);
+        $this->file = getenv('HOME').'/.config/cloud/config.json';
+        @mkdir(dirname($this->file), recursive: true);
+        $this->login = fn (string ...$tokens) => file_put_contents($this->file, json_encode(['api_tokens' => $tokens]));
+    });
+
+    afterEach(fn () => unlink($this->file));
+
+    it('uses the one from the cloud program that can see the app', function () {
+        ($this->login)('stale-token', 'other-token', 'good-token');
+
+        expect($this->console->run('push --env=production --yes'))->toBe(0)
+            ->and($this->cloud->changesSent()[0]['token'])->toBe('good-token');
+    });
+
+    it('asks which app when two organizations have one with that name', function () {
+        ($this->login)('good-token', 'second-token');
+        $this->cloud->change(['organizations' => [
+            'good-token' => [FakeCloud::app('app-2', 'Acme Shop', 'acme')],
+            'second-token' => [FakeCloud::app('app-9', 'Acme', 'acme')],
+        ]]);
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('app-2')->toContain('app-9')
+            ->and($this->cloud->changesSent())->toBe([]);
+    });
+
+    it('accepts two logins that see the same app', function () {
+        ($this->login)('good-token', 'second-token');
+        $this->cloud->change(['organizations' => [
+            'good-token' => [FakeCloud::app('app-2', 'Acme Shop', 'acme')],
+            'second-token' => [FakeCloud::app('app-2', 'Acme Shop', 'acme')],
+        ]]);
+
+        expect($this->console->run('push --env=production --yes'))->toBe(0);
+    });
+
+    it('explains a file it cannot read', function () {
+        file_put_contents($this->file, '{"api_tokens": "x"}');
+
+        expect($this->console->run('push --env=production --yes'))->toBe(1)
+            ->and($this->console->err)->toContain('cloud/config.json');
+    });
+});
+
+it('checks the settings in keep.json', function (mixed $cloud) {
+    Project::find(projectDirectory(['environments' => ['local' => ['cloud' => $cloud]]]));
+})->with([
+    'text' => ['acme'],
+    'no environment' => [['app' => 'acme']],
+    'a number' => [['app' => 'acme', 'environment' => 5]],
+])->throws(InvalidProject::class, 'cloud');

@@ -4,13 +4,14 @@ use STS\Keep\Exceptions\KeyNotFound;
 use STS\Keep\Exceptions\Locked;
 use STS\Keep\Exceptions\UnwritableValue;
 use STS\Keep\Keep;
+use STS\Keep\Tests\Support\FakeCloud;
 use STS\Keep\Tests\Support\MemoryStore;
 use STS\Keep\Tests\Support\MemoryStores;
 
 beforeEach(function () {
     $this->directory = projectDirectory(['keys' => ['A' => (object) [], 'B' => (object) [], 'DEBUG' => ['optional' => true]]]);
     $this->stores = new MemoryStores;
-    $this->keep = new Keep($this->directory, $this->stores);
+    $this->keep = new Keep($this->directory, $this->stores, FakeCloud::unreachable());
 });
 
 it('uses the child value before the parent value and says where each came from', function () {
@@ -68,7 +69,7 @@ it('names stored keys that the project does not list', function () {
 it('adds a new name to the project when it is first set', function () {
     $this->keep->environment('local')->set('NEW_KEY', 'x');
 
-    expect((new Keep($this->directory, $this->stores))->project()->keys())->toHaveKey('NEW_KEY');
+    expect((new Keep($this->directory, $this->stores, FakeCloud::unreachable()))->project()->keys())->toHaveKey('NEW_KEY');
 });
 
 it('does not add a name when the store refuses the value', function () {

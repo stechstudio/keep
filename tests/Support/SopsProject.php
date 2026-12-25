@@ -62,7 +62,7 @@ final class SopsProject
 
     public function keep(): Keep
     {
-        return new Keep($this->directory, new ProjectStoreFactory);
+        return new Keep($this->directory, new ProjectStoreFactory, FakeCloud::unreachable());
     }
 
     public function store(string $environment = 'production'): SopsStore

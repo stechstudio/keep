@@ -1,0 +1,83 @@
+<?php
+
+declare(strict_types=1);
+
+namespace STS\Keep\Cloud;
+
+use STS\Keep\Exceptions\CloudFailed;
+
+/** What sending values to a Laravel Cloud environment would change there. */
+final readonly class Push
+{
+    /** The most Cloud stores for one environment, counted as KEY=value. */
+    private const MOST_BYTES = 25_000;
+
+    /** @var array<string, string> */
+    public array $added;
+
+    /** @var array<string, string> */
+    public array $changed;
+
+    /** @var list<string> keys that only Cloud has */
+    public array $extra;
+
+    /**
+     * @param  array<string, string>  $values
+     * @param  array<string, string>  $current
+     */
+    private function __construct(private Client $client, private Target $target, private array $values, private array $current)
+    {
+        $this->added = array_diff_key($values, $current);
+        $this->changed = array_filter(
+            array_intersect_key($values, $current),
+            fn (string $value, string $key) => $current[$key] !== $value,
+            ARRAY_FILTER_USE_BOTH,
+        );
+        $this->extra = array_keys(array_diff_key($current, $values));
+    }
+
+    /** @param array<string, string> $values */
+    public static function plan(Client $client, Link $link, array $values): self
+    {
+        $target = $client->find($link);
+
+        return new self($client, $target, $values, $client->variables($target));
+    }
+
+    public function changesNothing(bool $prune): bool
+    {
+        return $this->added === [] && $this->changed === [] && ($this->extra === [] || ! $prune);
+    }
+
+    /** Cloud also counts quotes, so it may refuse a little less than this. */
+    public function ensureItFits(bool $prune): void
+    {
+        $all = $prune ? $this->values : $this->values + $this->current;
+        $bytes = array_sum(array_map(fn (string $key, string $value) => strlen("{$key}={$value}"), array_keys($all), $all));
+
+        if ($bytes > self::MOST_BYTES) {
+            throw new CloudFailed('That is '.number_format($bytes).' bytes, and Laravel Cloud holds at most '.number_format(self::MOST_BYTES).' for one environment. Nothing was changed.');
+        }
+    }
+
+    /** Sends the changes, then reads everything back to check it. */
+    public function apply(bool $prune): void
+    {
+        $this->client->set($this->target, $this->added + $this->changed);
+
+        if ($prune) {
+            $this->client->delete($this->target, $this->extra);
+        }
+
+        $stored = $this->client->variables($this->target);
+        $wrong = array_keys(array_filter(
+            $this->values,
+            fn (string $value, string $key) => ($stored[$key] ?? null) !== $value,
+            ARRAY_FILTER_USE_BOTH,
+        ));
+
+        if ($wrong !== []) {
+            throw new CloudFailed('Laravel Cloud stored a different value for: '.implode(', ', $wrong).". It may remove spaces at the start or end. Don't deploy until this is fixed.");
+        }
+    }
+}

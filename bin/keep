@@ -4,6 +4,7 @@
 declare(strict_types=1);
 
 use STS\Keep\Application;
+use STS\Keep\Cloud\Client;
 use STS\Keep\Keep;
 use STS\Keep\Stores\ProjectStoreFactory;
 
@@ -16,4 +17,4 @@ if (! is_file($autoloader)) {
 
 require $autoloader;
 
-exit((new Application(new Keep((string) getcwd(), new ProjectStoreFactory)))->run());
+exit((new Application(new Keep((string) getcwd(), new ProjectStoreFactory, new Client)))->run());

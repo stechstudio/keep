@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace STS\Keep;
 
+use STS\Keep\Cloud\Client;
 use STS\Keep\Exceptions\KeyNotFound;
 use STS\Keep\Exceptions\Locked;
 use STS\Keep\Exceptions\LoginExpired;
@@ -20,6 +21,7 @@ final class Keep
     public function __construct(
         public readonly string $directory,
         public readonly StoreFactory $stores,
+        public readonly Client $cloud,
     ) {}
 
     public function project(): Project
