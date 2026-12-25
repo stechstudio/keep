@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace STS\Keep\Commands;
 
-use STS\Keep\Exceptions\Locked;
-use STS\Keep\Exceptions\LoginExpired;
 use STS\Keep\KeyState;
+use STS\Keep\Overview;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Input\InputOption;
 
@@ -20,7 +19,12 @@ final class StatusCommand extends Command
 
     protected function handle(): int
     {
-        $rows = $this->states();
+        $overview = Overview::of($this->keep);
+        $rows = $overview->states;
+
+        foreach ($overview->locked as $name => $why) {
+            $this->note("[{$name}] is locked. {$why}");
+        }
 
         if ($this->input->getOption('json')) {
             $this->json((object) $rows);
@@ -44,32 +48,6 @@ final class StatusCommand extends Command
         }
 
         return self::SUCCESS;
-    }
-
-    /** @return array<string, array<string, KeyState>> state by key, then by environment */
-    private function states(): array
-    {
-        $byEnvironment = [];
-
-        foreach ($this->keep->environments() as $environment) {
-            try {
-                $byEnvironment[$environment->name()] = $environment->states();
-            } catch (Locked|LoginExpired $e) {
-                $this->note("[{$environment->name()}] is locked. {$e->getMessage()}");
-                $byEnvironment[$environment->name()] = null;
-            }
-        }
-
-        $keys = array_replace($this->keep->project()->keys(), ...array_values(array_filter($byEnvironment)));
-        ksort($keys);
-
-        return array_map(
-            fn (string $key) => array_map(
-                fn (?array $states) => $states === null ? KeyState::Locked : $states[$key] ?? KeyState::Unset,
-                $byEnvironment,
-            ),
-            array_combine(array_keys($keys), array_keys($keys)),
-        );
     }
 
     private function label(KeyState $state): string

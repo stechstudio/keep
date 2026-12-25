@@ -1,0 +1,491 @@
+import { ask, clearToast, h, icon, list as sentence, toast, when } from './lib.js';
+
+const dialog = document.getElementById('panel');
+const FIRST_VERSIONS = 5;
+
+/** True while there is typed text that closing would lose. */
+let unsaved = () => false;
+
+dialog.addEventListener('close', () => {
+  // Take any value off the page as soon as it isn't needed.
+  dialog.replaceChildren();
+  unsaved = () => false;
+});
+
+dialog.addEventListener('cancel', (event) => {
+  event.preventDefault();
+  leave();
+});
+
+dialog.addEventListener('mousedown', (event) => {
+  if (event.target === dialog) {
+    leave();
+  }
+});
+
+/** Closes the panel, but asks first if that would lose something. */
+function leave() {
+  if (!unsaved()) {
+    dialog.close();
+
+    return;
+  }
+
+  if (dialog.querySelector('.leaving')) {
+    return;
+  }
+
+  const stay = h('button', { type: 'button', class: 'button small', onclick: () => question.remove() }, 'Keep editing');
+  const question = h('div', { class: 'leaving', role: 'alertdialog', 'aria-labelledby': 'leaving' },
+    h('p', { id: 'leaving' }, "You haven't saved what you typed."),
+    h('div', { class: 'actions' }, stay, h('button', { type: 'button', class: 'button small danger', onclick: () => dialog.close() }, 'Close without saving')));
+
+  dialog.append(question);
+  stay.focus();
+}
+
+function open(title, subtitle, ...content) {
+  clearToast();
+  dialog.replaceChildren(h('div', { class: 'sheet' },
+    h('header', { class: 'sheet-head' },
+      h('div', {}, h('h2', { id: 'panel-title', class: subtitle ? 'mono' : null }, title), subtitle && h('p', { class: 'quiet' }, subtitle)),
+      h('button', { type: 'button', class: 'button icon-only ghost', 'aria-label': 'Close', onclick: leave }, icon('x-mark'))),
+    ...content));
+  dialog.setAttribute('aria-labelledby', 'panel-title');
+
+  if (!dialog.open) {
+    dialog.showModal();
+  }
+}
+
+/** One key in one environment. */
+export function openCell(project, key, environment, refresh) {
+  const { name } = environment;
+  const about = { key: key.name, environment: name };
+  const state = key.states[name];
+  const hasValue = state === 'set' || state === 'inherited';
+  const problem = problemBox();
+  const protection = protectedField(environment, 'see or change it');
+  const editor = valueEditor(hasValue ? 'Hidden. Type here to replace it.' : 'Type or paste a value');
+  const history = h('section', { class: 'part' }, h('p', { class: 'quiet' }, 'Loading earlier values…'));
+  const saveButton = h('button', { type: 'submit', class: 'button primary' }, 'Save');
+  const eye = h('button', { type: 'button', class: 'button small with-icon', onclick: () => attempt(reveal) }, icon('eye'), 'Reveal');
+  const copy = h('button', { type: 'button', class: 'button small with-icon', onclick: () => attempt(copyValue) }, icon('clipboard-document'), h('span', { 'aria-live': 'polite' }, 'Copy'));
+  const remove = h('div', { class: 'part' });
+  let was = null;
+  let warning = '';
+
+  const attempt = (work) => run(work, { problem, protection, scope: dialog, latest });
+
+  const form = h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); attempt(save); } },
+    protection.element,
+    h('div', { class: 'field' },
+      h('div', { class: 'field-head' },
+        h('label', { for: 'value' }, 'Value'),
+        hasValue && h('div', { class: 'actions' }, eye, copy)),
+      editor.element,
+      state === 'inherited' && h('p', { class: 'quiet' }, `This comes from ${environment.parent}. Save a value here to give ${name} its own.`),
+      usedBy(project, key, environment)),
+    problem.element,
+    h('div', { class: 'actions' }, saveButton));
+
+  open(key.name, h('span', {}, `In ${name}`), form, history, remove);
+
+  unsaved = editor.changed;
+  protection.input ? protection.input.focus() : editor.input.focus();
+  load();
+
+  async function load() {
+    saveButton.disabled = true;
+
+    try {
+      const opened = await ask('open', about);
+      was = opened.was;
+      warning = opened.delete_warning;
+      saveButton.disabled = false;
+      showHistory(opened.versions);
+      showRemove(opened.versions.length > 0);
+    } catch (refusal) {
+      history.replaceChildren();
+      problem.show(refusal.message);
+      eye.disabled = copy.disabled = true;
+    }
+  }
+
+  /** Someone else saved first. Shows their change, and keeps anything typed here. */
+  async function latest() {
+    problem.hide();
+
+    if (!editor.changed()) {
+      editor.hide();
+      eye.hidden = false;
+    }
+
+    await load();
+    saveButton.focus();
+  }
+
+  async function reveal() {
+    if (editor.changed()) {
+      throw new Error('Clear what you typed first, because the saved value would replace it.');
+    }
+
+    const { value } = await ask('reveal', { ...about, ...protection.fields() });
+    editor.show(value);
+    eye.hidden = true;
+  }
+
+  async function copyValue() {
+    await copyText(async () => (await ask('reveal', { ...about, ...protection.fields() })).value);
+    copy.lastChild.textContent = 'Copied';
+    setTimeout(() => { copy.lastChild.textContent = 'Copy'; }, 2000);
+  }
+
+  async function save() {
+    const answer = await ask('set', { ...about, ...editor.fields(), ...protection.fields(), was });
+    finish(`Saved ${key.name} in ${name}.`, answer);
+  }
+
+  async function restore(version) {
+    const answer = await ask('restore', { ...about, ...protection.fields(), version, was });
+    finish(`Restored ${key.name} in ${name}.`, answer);
+  }
+
+  async function erase() {
+    const answer = await ask('delete', { ...about, ...protection.fields(), was });
+    finish(`Deleted ${key.name} from ${name}.`, answer);
+  }
+
+  function finish(message, answer) {
+    dialog.close();
+    announce(project, message, answer);
+    refresh();
+  }
+
+  function showHistory(versions) {
+    const shown = versions.slice(0, FIRST_VERSIONS);
+    const rest = versions.slice(FIRST_VERSIONS);
+    const list = h('ol', { role: 'list', class: 'versions' }, shown.map((version, index) => versionRow(version, index === 0)));
+
+    history.replaceChildren(...(versions.length === 0 ? [] : [
+      h('h3', {}, 'History'),
+      list,
+      rest.length > 0 && h('button', {
+        type: 'button',
+        class: 'button small',
+        onclick: (event) => { list.append(...rest.map((version) => versionRow(version, false))); event.target.remove(); },
+      }, `Show ${rest.length} more`),
+    ].filter(Boolean)));
+  }
+
+  function versionRow(version, current) {
+    const value = h('div', {});
+    const show = h('button', { type: 'button', class: 'button small', 'aria-label': `Reveal version ${version.id}`, onclick: () => attempt(toggle) }, 'Reveal');
+
+    async function toggle() {
+      if (value.hasChildNodes()) {
+        value.replaceChildren();
+        show.textContent = 'Reveal';
+
+        return;
+      }
+
+      const revealed = await ask('reveal', { ...about, ...protection.fields(), version: version.id });
+      value.replaceChildren(h('pre', { class: 'value', translate: 'no' }, revealed.value === '' ? '(blank)' : revealed.value));
+      show.textContent = 'Hide';
+    }
+
+    return h('li', {},
+      h('div', { class: 'version' },
+        h('div', {},
+          h('p', {}, version.changed_at ? when(version.changed_at) : `Version ${version.id}`, current && h('span', { class: 'quiet' }, ' (current)')),
+          version.changed_by && h('p', { class: 'quiet' }, version.changed_by)),
+        version.readable
+          ? !current && h('div', { class: 'actions' }, show, h('button', { type: 'button', class: 'button small', 'aria-label': `Restore version ${version.id}`, onclick: () => attempt(() => restore(version.id)) }, 'Restore'))
+          : h('p', { class: 'quiet' }, "Can't open")),
+      value);
+  }
+
+  function showRemove(possible) {
+    const start = h('button', { type: 'button', class: 'button small with-icon danger', onclick: () => remove.replaceChildren(sure) }, icon('trash'), 'Delete this value');
+    const sure = h('div', { class: 'stack' },
+      h('p', {}, `Delete ${key.name} from ${name}? ${warning}`),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'button small danger', onclick: () => attempt(erase) }, 'Delete it'),
+        h('button', { type: 'button', class: 'button small', onclick: () => remove.replaceChildren(start) }, 'Keep it')));
+
+    remove.replaceChildren(...(possible ? [start] : []));
+  }
+}
+
+/** A key that isn't in the table yet. */
+export function openNew(project, chosen, refresh) {
+  const problem = problemBox();
+  const editor = valueEditor('Type or paste a value');
+  const name = h('input', { type: 'text', id: 'name', name: 'name', class: 'mono', required: true, placeholder: 'STRIPE_SECRET', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
+  const picker = h('select', { id: 'environment', name: 'environment', onchange: guard }, project.environments.map((environment) => h('option', { value: environment.name, disabled: environment.locked !== null }, environment.name)));
+  const plain = checkbox('plain', "It isn't a secret", 'Commands show it without being asked, such as a URL.');
+  const optional = checkbox('optional', "It's optional", "A missing value doesn't stop a deploy.");
+  const guarded = h('div', { class: 'contents' });
+  let protection = protectedField({ protected: false });
+
+  // Start on one this login can open.
+  picker.value = project.environments.find((environment) => environment.name === chosen && !environment.locked)?.name
+    ?? project.environments.find((environment) => !environment.locked)?.name ?? '';
+
+  open('Add a key', null, h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(save, { problem, protection, scope: dialog }); } },
+    h('div', { class: 'field' }, h('label', { for: 'name' }, 'Name'), name),
+    h('div', { class: 'field' }, h('label', { for: 'environment' }, 'Environment'), h('div', { class: 'picker always' }, picker, icon('chevron-down'))),
+    guarded,
+    h('div', { class: 'field' }, h('div', { class: 'field-head' }, h('label', { for: 'value' }, 'Value')), editor.element),
+    plain.element,
+    optional.element,
+    problem.element,
+    h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'button primary' }, 'Add key'))));
+
+  unsaved = editor.changed;
+  guard();
+  name.focus();
+
+  function guard() {
+    protection = protectedField(project.environments.find((environment) => environment.name === picker.value) ?? { protected: false }, 'add a key to it');
+    guarded.replaceChildren(...(protection.input ? [protection.element] : []));
+  }
+
+  async function save() {
+    const key = name.value.trim();
+
+    if (project.keys.some((existing) => existing.name === key)) {
+      throw new Error(`${key} is already in the table. Choose it there to change it.`);
+    }
+
+    const answer = await ask('set', {
+      key,
+      environment: picker.value,
+      ...editor.fields(),
+      ...protection.fields(),
+      was: 'none',
+      rule: { plain: plain.input.checked, optional: optional.input.checked, only: [] },
+    });
+
+    dialog.close();
+    announce(project, `Added ${key} to ${picker.value}.`, answer);
+    refresh();
+  }
+}
+
+/** What keep.json says about a key, and deleting it everywhere. */
+export function openKey(project, key, refresh) {
+  const problem = problemBox();
+  const plain = checkbox('plain', "It isn't a secret", 'Commands show it without being asked, such as a URL.', key.plain);
+  const optional = checkbox('optional', "It's optional", "A missing value doesn't stop a deploy.", key.optional);
+  const only = project.environments.map((environment) => checkbox(`only-${environment.name}`, environment.name, null, key.only.includes(environment.name)));
+  const typed = h('input', { type: 'text', id: 'everywhere', name: 'everywhere', class: 'mono', autocomplete: 'off', spellcheck: 'false' });
+  const forgetProblem = problemBox();
+  const remove = h('div', { class: 'part' });
+  const start = h('button', { type: 'button', class: 'button small with-icon danger', onclick: () => { remove.replaceChildren(sure); typed.focus(); } }, icon('trash'), 'Delete it everywhere');
+  const sure = h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(forget, { problem: forgetProblem, scope: dialog }); } },
+    h('div', { class: 'field' },
+      h('label', { for: 'everywhere' }, `This deletes ${key.name} from every environment and from keep.json. Type its name to continue.`),
+      typed),
+    forgetProblem.element,
+    h('div', { class: 'actions' },
+      h('button', { type: 'submit', class: 'button small danger' }, 'Delete it everywhere'),
+      h('button', { type: 'button', class: 'button small', onclick: () => remove.replaceChildren(start) }, 'Keep it')));
+
+  open(key.name, key.listed ? 'In every environment' : "keep.json doesn't list this key. Save to add it.",
+    h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(save, { problem, scope: dialog }); } },
+      plain.element,
+      optional.element,
+      h('fieldset', {},
+        h('legend', {}, 'Only needed in'),
+        h('p', { class: 'quiet' }, 'Leave these empty if every environment needs it.'),
+        only.map((box) => box.element)),
+      problem.element,
+      h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'button primary' }, 'Save'))),
+    remove);
+  remove.replaceChildren(start);
+
+  async function save() {
+    const answer = await ask('rule', {
+      key: key.name,
+      plain: plain.input.checked,
+      optional: optional.input.checked,
+      only: project.environments.filter((_, index) => only[index].input.checked).map((environment) => environment.name),
+    });
+
+    dialog.close();
+    announce(project, `Saved ${key.name}.`, answer);
+    refresh();
+  }
+
+  async function forget() {
+    const answer = await ask('forget', { key: key.name, confirm: typed.value });
+
+    dialog.close();
+    announce(project, answer.locked.length === 0
+      ? `Deleted ${key.name} everywhere.`
+      : `Deleted ${key.name}, except from ${sentence.format(answer.locked)}, which you can't open.`, answer);
+    refresh();
+  }
+}
+
+/** Does one thing at a time, and shows why if it doesn't work. */
+async function run(work, { problem, protection = null, scope, latest = null }) {
+  if (scope.dataset.busy) {
+    return;
+  }
+
+  scope.dataset.busy = 'true';
+  problem.hide();
+
+  try {
+    await work();
+  } catch (refusal) {
+    if (refusal.reason === 'confirm' && protection?.input) {
+      protection.input.focus();
+    }
+
+    problem.show(refusal.message, refusal.reason === 'changed' && latest && h('button', { type: 'button', class: 'button small', onclick: latest }, 'Show what changed'));
+  } finally {
+    delete scope.dataset.busy;
+  }
+}
+
+function announce(project, message, answer) {
+  const commit = project.store === 'sops' ? 'Commit the change to keep.json and .keep to share it.' : 'Commit the change to keep.json.';
+  const notes = [answer.note, (answer.project_changed || project.store === 'sops') && commit].filter(Boolean);
+
+  toast(message, { note: notes.join(' ') || null, stay: notes.length > 0 });
+}
+
+function problemBox() {
+  const element = h('div', { class: 'problem', role: 'alert', hidden: true });
+
+  return {
+    element,
+    show(message, action = null) {
+      element.replaceChildren(h('p', {}, message), ...(action ? [action] : []));
+      element.hidden = false;
+    },
+    hide() {
+      element.hidden = true;
+    },
+  };
+}
+
+/** Asks for the name of a protected environment. The server checks it. */
+function protectedField(environment, action = '') {
+  if (!environment.protected) {
+    return { element: null, input: null, fields: () => ({}) };
+  }
+
+  const input = h('input', { type: 'text', id: 'confirm', name: 'confirm', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
+  const element = h('div', { class: 'field guard' },
+    h('label', { for: 'confirm' }, icon('shield-check'), h('span', {}, `${environment.name} is protected. Type its name to ${action}.`)),
+    input);
+
+  return { element, input, fields: () => ({ confirm: input.value.trim() }) };
+}
+
+/** Other environments that take this value from here. */
+function usedBy(project, key, environment) {
+  const names = project.environments.filter((other) => other.parent === environment.name && ['inherited', 'missing', 'unset'].includes(key.states[other.name])).map((other) => other.name);
+
+  return names.length > 0 && h('p', { class: 'quiet' }, `${sentence.format(names)} ${names.length === 1 ? 'uses' : 'use'} this value too.`);
+}
+
+function valueEditor(placeholder) {
+  const input = h('textarea', {
+    id: 'value', name: 'value', rows: 3, class: 'mono', placeholder, autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off',
+    // Some browsers send what you type to a spelling or writing service.
+    spellcheck: 'false', writingsuggestions: 'false', translate: 'no', 'data-1p-ignore': true, 'data-lpignore': 'true',
+    oninput: update,
+    onkeydown: (event) => {
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        input.form.requestSubmit();
+      }
+    },
+  });
+  const blank = checkbox('blank', 'Save it blank', null);
+  const hint = h('p', { class: 'quiet', hidden: true });
+  let saved = '';
+  let revealed = false;
+  let windows = false;
+
+  blank.element.hidden = true;
+
+  function changed() {
+    return input.value !== saved || blank.input.checked;
+  }
+
+  /** Offers a blank value only when the box is empty, and points out spaces nobody can see. */
+  function update() {
+    blank.element.hidden = input.value !== '';
+    blank.input.checked &&= input.value === '';
+    hint.hidden = input.value === '' || input.value === input.value.trim();
+    hint.textContent = 'This value starts or ends with a space or a line break. It is saved exactly as you see it.';
+  }
+
+  update();
+
+  return {
+    input,
+    hide() {
+      saved = input.value = '';
+      revealed = windows = input.readOnly = false;
+      input.placeholder = placeholder;
+      update();
+    },
+    element: h('div', { class: 'stack tight' }, input, hint, blank.element),
+    changed,
+    show(value) {
+      // A text box turns every kind of line break into \n, so remember which kind this value uses.
+      windows = value.includes('\r\n');
+      saved = value.replaceAll('\r\n', '\n');
+      input.value = saved;
+      revealed = true;
+      update();
+      input.placeholder = '(blank)';
+
+      if (input.value !== saved) {
+        input.readOnly = true;
+        hint.hidden = false;
+        hint.textContent = "This value holds line breaks that a browser can't edit. Change it with keep set.";
+      }
+    },
+    fields() {
+      if (input.readOnly) {
+        throw new Error("A browser can't edit this value without changing its line breaks. Use keep set.");
+      }
+
+      if (!changed()) {
+        throw new Error(revealed ? "You haven't changed the value." : 'Type a value first, or choose to save it blank.');
+      }
+
+      return { value: windows ? input.value.replaceAll('\n', '\r\n') : input.value, blank: blank.input.checked };
+    },
+  };
+}
+
+function checkbox(id, label, help, checked = false) {
+  const input = h('input', { type: 'checkbox', id, name: id, checked });
+
+  return {
+    input,
+    element: h('div', { class: 'check' }, input, h('div', {}, h('label', { for: id }, label), help && h('p', { class: 'quiet' }, help))),
+  };
+}
+
+/** Safari only allows copying if the text is promised during the click. */
+async function copyText(read) {
+  let failure = null;
+  const text = read().catch((refusal) => { failure = refusal; throw refusal; });
+
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((value) => new Blob([value], { type: 'text/plain' })) })]);
+  } catch (error) {
+    throw failure ?? new Error("The browser didn't allow copying. Choose Reveal and copy it yourself.", { cause: error });
+  }
+}

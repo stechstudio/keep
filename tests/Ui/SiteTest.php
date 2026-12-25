@@ -1,0 +1,333 @@
+<?php
+
+use STS\Keep\EnvironmentDefinition;
+use STS\Keep\Exceptions\LoginExpired;
+use STS\Keep\Keep;
+use STS\Keep\Project;
+use STS\Keep\Stores\Store;
+use STS\Keep\Stores\StoreFactory;
+use STS\Keep\Tests\Support\Console;
+use STS\Keep\Tests\Support\FakeCloud;
+use STS\Keep\Ui\Request;
+use STS\Keep\Ui\Site;
+
+beforeEach(function () {
+    $this->console = new Console(projectDirectory([
+        'environments' => [
+            'staging' => (object) [],
+            'production' => ['protected' => true, 'deployable' => false],
+            'production-us' => ['extends' => 'production'],
+        ],
+        'keys' => ['API_KEY' => (object) [], 'APP_URL' => ['plain' => true], 'DEBUG_TOKEN' => ['optional' => true]],
+    ]));
+    $this->store = fn (string $environment) => $this->console->stores->store($environment);
+    $this->log = [];
+    $this->site = new Site($this->console->keep(), 'the-token', '127.0.0.1:4000', function (string $line) {
+        $this->log[] = $line;
+    });
+
+    $this->request = fn (string $method, string $path, array $headers = [], string $body = '') => $this->site->handle(
+        new Request($method, $path, $headers + ['host' => '127.0.0.1:4000'], $body)
+    );
+
+    $this->ask = function (string $action, array $data = []) {
+        $response = ($this->request)('POST', "/api/{$action}", ['x-keep-token' => 'the-token', 'content-type' => 'application/json'], json_encode((object) $data));
+
+        return [$response->status, json_decode($response->body, true)];
+    };
+
+    $this->was = fn (string $key, string $environment) => ($this->ask)('open', ['key' => $key, 'environment' => $environment])[1]['was'];
+});
+
+describe('who gets an answer', function () {
+    it('serves the page to anyone who can reach it, because it holds no secrets', function (string $path, string $type) {
+        $response = ($this->request)('GET', $path);
+
+        expect($response->status)->toBe(200)
+            ->and($response->type)->toStartWith($type)
+            ->and($response->toBytes())->toContain("default-src 'none'", 'Cache-Control: no-store', "frame-ancestors 'none'");
+    })->with([
+        ['/', 'text/html'],
+        ['/app.css', 'text/css'],
+        ['/app.js', 'text/javascript'],
+        ['/lib.js', 'text/javascript'],
+        ['/panel.js', 'text/javascript'],
+        ['/icon.svg', 'image/svg+xml'],
+    ]);
+
+    it('has nothing else', function (string $path) {
+        expect(($this->request)('GET', $path)->status)->toBe(404);
+    })->with(['/keep.json', '/../keep.json', '/index.html/', '/app.php']);
+
+    it('refuses another host, so a website cannot reach it through DNS', function (string $path) {
+        expect(($this->request)('GET', $path, ['host' => 'evil.example:4000'])->status)->toBe(403);
+    })->with(['/', '/api/overview']);
+
+    it('refuses to act without the token', function (array $headers) {
+        ($this->store)('staging')->set('API_KEY', 'sk-123');
+
+        $response = ($this->request)('POST', '/api/reveal', $headers + ['content-type' => 'application/json'], '{"key":"API_KEY","environment":"staging"}');
+
+        expect($response->status)->toBe(401)
+            ->and($response->body)->not->toContain('sk-123');
+    })->with([[[]], [['x-keep-token' => '']], [['x-keep-token' => 'the-toke']], [['authorization' => 'the-token']]]);
+
+    it('only acts on a POST that sends JSON', function (string $method, string $type, string $body, int $status) {
+        $response = ($this->request)($method, '/api/overview', ['x-keep-token' => 'the-token', 'content-type' => $type], $body);
+
+        expect($response->status)->toBe($status);
+    })->with([
+        ['GET', 'application/json', '', 405],
+        ['POST', 'text/plain', '{}', 400],
+        ['POST', 'application/json', '{', 400],
+        ['POST', 'application/json', '[1]', 400],
+    ]);
+
+    it('refuses an action it does not know', function () {
+        expect(($this->ask)('explode')[0])->toBe(404);
+    });
+
+    it('refuses a request with a missing or wrong field', function (array $data) {
+        expect(($this->ask)('reveal', $data)[0])->toBe(400);
+    })->with([[[]], [['key' => 'API_KEY']], [['key' => ['API_KEY'], 'environment' => 'staging']]]);
+});
+
+describe('the overview', function () {
+    it('lists environments, keys and states, but no values', function () {
+        ($this->store)('staging')->set('API_KEY', 'sk-staging');
+        ($this->store)('staging')->set('EXTRA', 'sk-extra');
+        ($this->store)('production')->set('API_KEY', 'sk-production');
+        ($this->store)('staging')->set('APP_URL', 'https://staging.example');
+
+        [$status, $overview] = ($this->ask)('overview');
+
+        expect($status)->toBe(200)
+            ->and($overview['app'])->toBe('acme')
+            ->and($overview['environments'][1])->toBe(['name' => 'production', 'parent' => null, 'protected' => true, 'deployable' => false, 'locked' => null])
+            ->and($overview['environments'][2]['parent'])->toBe('production')
+            ->and($overview['keys'][0])->toBe([
+                'name' => 'API_KEY', 'listed' => true, 'plain' => false, 'optional' => false, 'only' => [],
+                'states' => ['staging' => 'set', 'production' => 'set', 'production-us' => 'inherited'],
+            ])
+            ->and($overview['keys'][1]['states']['production-us'])->toBe('missing')
+            ->and(array_column($overview['keys'], 'listed', 'name'))->toBe(['API_KEY' => true, 'APP_URL' => true, 'DEBUG_TOKEN' => true, 'EXTRA' => false])
+            ->and(json_encode($overview))->not->toContain('sk-', 'staging.example');
+    });
+
+    it('says why an environment is locked', function () {
+        ($this->store)('production')->locked = true;
+
+        [, $overview] = ($this->ask)('overview');
+
+        expect($overview['environments'][1]['locked'])->toBe("This login can't open it.")
+            ->and($overview['keys'][0]['states'])->toBe(['staging' => 'missing', 'production' => 'locked', 'production-us' => 'locked']);
+    });
+
+    it('notices a change to keep.json', function () {
+        ($this->ask)('overview');
+        $this->console->run('set NEW_ONE --env=staging', 'value');
+
+        expect(array_column(($this->ask)('overview')[1]['keys'], 'name'))->toContain('NEW_ONE');
+    });
+});
+
+describe('looking at one value', function () {
+    it('opens a key without sending its value', function () {
+        ($this->store)('staging')->set('API_KEY', 'sk-first');
+        ($this->store)('staging')->set('API_KEY', 'sk-second');
+
+        [$status, $opened] = ($this->ask)('open', ['key' => 'API_KEY', 'environment' => 'staging']);
+
+        expect($status)->toBe(200)
+            ->and(array_column($opened['versions'], 'id'))->toBe(['2', '1'])
+            ->and($opened['versions'][0]['changed_by'])->toBe('tester')
+            ->and($opened['versions'][0]['readable'])->toBeTrue()
+            ->and($opened['delete_warning'])->toBe('Gone for good.')
+            ->and(json_encode($opened))->not->toContain('sk-');
+    });
+
+    it('opens a key that has no value of its own', function () {
+        expect(($this->ask)('open', ['key' => 'API_KEY', 'environment' => 'staging']))->toMatchArray([0 => 200])
+            ->and(($this->ask)('open', ['key' => 'API_KEY', 'environment' => 'staging'])[1]['versions'])->toBe([]);
+    });
+
+    it('reveals the value, or where it comes from', function () {
+        ($this->store)('staging')->set('API_KEY', 'sk-staging');
+        ($this->store)('production')->set('API_KEY', 'sk-production');
+
+        expect(($this->ask)('reveal', ['key' => 'API_KEY', 'environment' => 'staging'])[1])->toBe(['value' => 'sk-staging', 'from' => 'staging'])
+            ->and(($this->ask)('reveal', ['key' => 'API_KEY', 'environment' => 'production-us', 'confirm' => 'production-us'])[1])
+            ->toBe(['value' => 'sk-production', 'from' => 'production']);
+    });
+
+    it('reveals an earlier value', function () {
+        ($this->store)('staging')->set('API_KEY', 'sk-first');
+        ($this->store)('staging')->set('API_KEY', 'sk-second');
+
+        expect(($this->ask)('reveal', ['key' => 'API_KEY', 'environment' => 'staging', 'version' => '1'])[1]['value'])->toBe('sk-first')
+            ->and(($this->ask)('reveal', ['key' => 'API_KEY', 'environment' => 'staging', 'version' => '9'])[0])->toBe(422);
+    });
+});
+
+describe('changing a value', function () {
+    it('sets a value', function () {
+        [$status, $done] = ($this->ask)('set', ['key' => 'API_KEY', 'environment' => 'staging', 'value' => "line one\nline two ✓", 'was' => ($this->was)('API_KEY', 'staging')]);
+
+        expect([$status, $done])->toBe([200, ['note' => null, 'project_changed' => false]])
+            ->and(($this->store)('staging')->read()['API_KEY'])->toBe("line one\nline two ✓")
+            ->and($this->log)->toBe(['Set [API_KEY] in [staging].']);
+    });
+
+    it('adds a new key with its rule', function () {
+        [$status, $done] = ($this->ask)('set', [
+            'key' => 'NEW_URL', 'environment' => 'staging', 'value' => 'x', 'was' => ($this->was)('NEW_URL', 'staging'),
+            'rule' => ['plain' => true, 'optional' => false, 'only' => ['staging']],
+        ]);
+
+        expect([$status, $done['project_changed']])->toBe([200, true])
+            ->and($this->console->project()->keys()['NEW_URL']->toArray())->toBe(['plain' => true, 'only' => ['staging']]);
+    });
+
+    it('does not replace a value that is already there with a new key of the same name', function () {
+        ($this->store)('staging')->set('API_KEY', 'theirs');
+
+        [$status, $answer] = ($this->ask)('set', ['key' => 'API_KEY', 'environment' => 'staging', 'value' => 'mine', 'was' => ($this->was)('OTHER', 'staging')]);
+
+        expect([$status, $answer['reason']])->toBe([409, 'changed'])
+            ->and(($this->store)('staging')->read()['API_KEY'])->toBe('theirs');
+    });
+
+    it('stops when someone else changed the value in the meantime', function (string $action, array $data) {
+        ($this->store)('staging')->set('API_KEY', 'old');
+        ($this->store)('staging')->set('API_KEY', 'mine');
+        $was = ($this->was)('API_KEY', 'staging');
+        ($this->store)('staging')->set('API_KEY', 'theirs');
+
+        [$status, $answer] = ($this->ask)($action, $data + ['key' => 'API_KEY', 'environment' => 'staging', 'was' => $was]);
+
+        expect([$status, $answer['reason']])->toBe([409, 'changed'])
+            ->and($answer['message'])->not->toContain('theirs')
+            ->and(($this->store)('staging')->read()['API_KEY'])->toBe('theirs')
+            ->and($this->log)->toBe([]);
+    })->with([
+        ['set', ['value' => 'new']],
+        ['delete', []],
+        ['restore', ['version' => '1']],
+    ]);
+
+    it('sets a blank value only when told to', function () {
+        $data = ['key' => 'API_KEY', 'environment' => 'staging', 'value' => '', 'was' => ($this->was)('API_KEY', 'staging')];
+
+        expect(($this->ask)('set', $data)[0])->toBe(422)
+            ->and(($this->store)('staging')->read())->toBe([])
+            ->and(($this->ask)('set', $data + ['blank' => true])[0])->toBe(200)
+            ->and(($this->store)('staging')->read())->toBe(['API_KEY' => '']);
+    });
+
+    it('deletes a value', function () {
+        ($this->store)('staging')->set('API_KEY', 'x');
+
+        expect(($this->ask)('delete', ['key' => 'API_KEY', 'environment' => 'staging', 'was' => ($this->was)('API_KEY', 'staging')])[0])->toBe(200)
+            ->and(($this->store)('staging')->read())->toBe([])
+            ->and($this->log)->toBe(['Deleted [API_KEY] from [staging].']);
+    });
+
+    it('restores an earlier value', function () {
+        ($this->store)('staging')->set('API_KEY', 'first');
+        ($this->store)('staging')->set('API_KEY', 'second');
+
+        expect(($this->ask)('restore', ['key' => 'API_KEY', 'environment' => 'staging', 'version' => '1', 'was' => ($this->was)('API_KEY', 'staging')])[0])->toBe(200)
+            ->and(($this->store)('staging')->read())->toBe(['API_KEY' => 'first']);
+    });
+
+    it('needs the name of a protected environment', function (string $action, array $data, ?string $typed) {
+        ($this->store)('production')->set('API_KEY', 'sk-first');
+        ($this->store)('production')->set('API_KEY', 'sk-second');
+        $data += ['key' => 'API_KEY', 'environment' => 'production', 'was' => ($this->was)('API_KEY', 'production')];
+
+        [$status, $answer] = ($this->ask)($action, $data + ($typed === null ? [] : ['confirm' => $typed]));
+
+        expect([$status, $answer['reason']])->toBe([422, 'confirm'])
+            ->and(json_encode($answer))->not->toContain('sk-')
+            ->and(($this->store)('production')->read())->toBe(['API_KEY' => 'sk-second'])
+            ->and(($this->ask)($action, $data + ['confirm' => 'production'])[0])->toBe(200);
+    })->with([
+        'reveal' => ['reveal', []],
+        'reveal an earlier value' => ['reveal', ['version' => '1']],
+        'set' => ['set', ['value' => 'new']],
+        'delete' => ['delete', []],
+        'restore' => ['restore', ['version' => '1']],
+    ])->with([null, 'staging', 'Production']);
+});
+
+describe('a key everywhere', function () {
+    it('changes what keep.json says about it', function () {
+        [$status, $done] = ($this->ask)('rule', ['key' => 'APP_URL', 'plain' => false, 'optional' => true, 'only' => ['staging']]);
+
+        expect([$status, $done['project_changed']])->toBe([200, true])
+            ->and($this->console->project()->keys()['APP_URL']->toArray())->toBe(['optional' => true, 'only' => ['staging']]);
+    });
+
+    it('refuses an environment that does not exist', function () {
+        expect(($this->ask)('rule', ['key' => 'APP_URL', 'plain' => false, 'optional' => true, 'only' => ['nowhere']])[0])->toBe(422);
+    });
+
+    it('deletes it from every environment after its name is typed', function () {
+        ($this->store)('staging')->set('API_KEY', 'x');
+        ($this->store)('production')->set('API_KEY', 'x');
+
+        [$status, $answer] = ($this->ask)('forget', ['key' => 'API_KEY', 'confirm' => 'production']);
+        expect([$status, $answer['reason']])->toBe([422, 'confirm']);
+
+        [$status, $done] = ($this->ask)('forget', ['key' => 'API_KEY', 'confirm' => 'API_KEY']);
+
+        expect([$status, $done['locked']])->toBe([200, []])
+            ->and(($this->store)('staging')->read() + ($this->store)('production')->read())->toBe([])
+            ->and($this->console->project()->keys())->not->toHaveKey('API_KEY');
+    });
+
+    it('names the environments it could not delete it from', function () {
+        ($this->store)('staging')->set('API_KEY', 'x');
+        ($this->store)('production')->locked = true;
+
+        expect(($this->ask)('forget', ['key' => 'API_KEY', 'confirm' => 'API_KEY'])[1]['locked'])->toBe(['production'])
+            ->and($this->console->project()->keys())->toHaveKey('API_KEY');
+    });
+});
+
+describe('when something is wrong', function () {
+    it('passes on what Keep says', function () {
+        ($this->store)('staging')->failure = new LoginExpired('Sign in again.');
+
+        expect(($this->ask)('open', ['key' => 'API_KEY', 'environment' => 'staging']))->toBe([422, ['message' => 'Sign in again.', 'reason' => null]]);
+    });
+
+    it('never sends the details of a bug to the page', function () {
+        $broken = new Site(new Keep($this->console->directory, new class implements StoreFactory
+        {
+            public function make(Project $project, EnvironmentDefinition $environment, bool $defaultLogin = false): Store
+            {
+                throw new TypeError('sk-secret');
+            }
+
+            public function accountId(string $app, string $region): ?string
+            {
+                return null;
+            }
+
+            public function needs(string $store): ?string
+            {
+                return null;
+            }
+        }, FakeCloud::unreachable()), 'the-token', '127.0.0.1:4000', function (string $line) {
+            $this->log[] = $line;
+        });
+
+        $response = $broken->handle(new Request('POST', '/api/overview', ['host' => '127.0.0.1:4000', 'x-keep-token' => 'the-token', 'content-type' => 'application/json'], '{}'));
+
+        expect($response->status)->toBe(500)
+            ->and($response->body)->not->toContain('sk-secret')
+            ->and($this->log[0])->toContain('TypeError', basename(__FILE__))
+            ->and($this->log[0])->not->toContain('sk-secret');
+    });
+});

@@ -1,0 +1,242 @@
+<?php
+
+declare(strict_types=1);
+
+namespace STS\Keep\Ui;
+
+use Closure;
+use STS\Keep\Environment;
+use STS\Keep\EnvironmentDefinition;
+use STS\Keep\Exceptions\KeyNotFound;
+use STS\Keep\Keep;
+use STS\Keep\KeyRule;
+use STS\Keep\KeyState;
+use STS\Keep\Overview;
+use STS\Keep\Stores\Version;
+
+/** What the page can ask for. Only reveal() returns a value. */
+final readonly class Actions
+{
+    /**
+     * @param  string  $secret  signs the marks that show whether a value has changed
+     * @param  Closure(string): void  $log  tells the person at the terminal what changed
+     */
+    public function __construct(private Keep $keep, private string $secret, private Closure $log) {}
+
+    /** @return array<string, mixed> */
+    public function run(string $action, Fields $fields): array
+    {
+        return match ($action) {
+            'overview' => $this->overview(),
+            'open' => $this->open($fields),
+            'reveal' => $this->reveal($fields),
+            'set' => $this->set($fields),
+            'delete' => $this->delete($fields),
+            'restore' => $this->restore($fields),
+            'rule' => $this->rule($fields),
+            'forget' => $this->forget($fields),
+            default => throw new Refused(404, 'There is no such action.'),
+        };
+    }
+
+    /** @return array<string, mixed> */
+    private function overview(): array
+    {
+        $project = $this->keep->project();
+        $overview = Overview::of($this->keep);
+
+        return [
+            'app' => $project->app,
+            'store' => $project->store,
+            'environments' => array_map(fn (EnvironmentDefinition $environment) => [
+                'name' => $environment->name,
+                'parent' => $environment->parent,
+                'protected' => $environment->protected,
+                'deployable' => $environment->deployable,
+                'locked' => $overview->locked[$environment->name] ?? null,
+            ], array_values($project->environments())),
+            'keys' => array_map(function (string $name, array $states) use ($project) {
+                $rule = $project->keys()[$name] ?? new KeyRule($name);
+
+                return [
+                    'name' => $name,
+                    'listed' => isset($project->keys()[$name]),
+                    'plain' => $rule->plain,
+                    'optional' => $rule->optional,
+                    'only' => $rule->only,
+                    'states' => array_map(fn (KeyState $state) => $state->value, $states),
+                ];
+            }, array_keys($overview->states), $overview->states),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function open(Fields $fields): array
+    {
+        $environment = $this->environment($fields);
+        $history = $this->history($environment, $fields->text('key'));
+
+        return [
+            'was' => $this->mark($history),
+            'delete_warning' => $environment->deleteWarning(),
+            'versions' => array_map(fn (Version $version) => [
+                'id' => $version->id,
+                'changed_at' => $version->changedAt?->format(DATE_ATOM),
+                'changed_by' => $version->changedBy,
+                'readable' => $version->value !== null,
+            ], $history),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function reveal(Fields $fields): array
+    {
+        $key = $fields->text('key');
+        $environment = $this->environment($fields);
+        $id = $fields->optionalText('version');
+
+        $this->confirmProtected($environment, $fields);
+
+        if ($id === null) {
+            $value = $environment->value($key);
+
+            return ['value' => $value->value, 'from' => $value->from];
+        }
+
+        foreach ($this->history($environment, $key) as $version) {
+            if ($version->id === $id && $version->value !== null) {
+                return ['value' => $version->value, 'from' => $environment->name()];
+            }
+        }
+
+        throw new KeyNotFound("Keep can't open version [{$id}] of [{$key}] in [{$environment->name()}].");
+    }
+
+    /** @return array<string, mixed> */
+    private function set(Fields $fields): array
+    {
+        $key = $fields->text('key');
+        $value = $fields->text('value');
+        $environment = $this->environment($fields);
+        $rule = $fields->group('rule');
+
+        if ($value === '' && ! $fields->flag('blank')) {
+            throw new Refused(422, 'Type a value, or say that it should be blank.', 'blank');
+        }
+
+        $this->confirmProtected($environment, $fields);
+        $this->ensureUnchanged($environment, $key, $fields);
+
+        $before = $this->keep->project()->keys();
+        $note = $environment->set($key, $value, $rule === null ? null : $this->ruleFrom($key, $rule));
+        ($this->log)("Set [{$key}] in [{$environment->name()}].");
+
+        return ['note' => $note, 'project_changed' => $before != $this->keep->project()->keys()];
+    }
+
+    /** @return array<string, mixed> */
+    private function delete(Fields $fields): array
+    {
+        $key = $fields->text('key');
+        $environment = $this->environment($fields);
+
+        $this->confirmProtected($environment, $fields);
+        $this->ensureUnchanged($environment, $key, $fields);
+
+        $environment->delete($key);
+        ($this->log)("Deleted [{$key}] from [{$environment->name()}].");
+
+        return ['note' => null, 'project_changed' => false];
+    }
+
+    /** @return array<string, mixed> */
+    private function restore(Fields $fields): array
+    {
+        $key = $fields->text('key');
+        $version = $fields->text('version');
+        $environment = $this->environment($fields);
+
+        $this->confirmProtected($environment, $fields);
+        $this->ensureUnchanged($environment, $key, $fields);
+
+        $before = $this->keep->project()->keys();
+        $note = $environment->restore($key, $version);
+        ($this->log)("Restored [{$key}] in [{$environment->name()}] to version [{$version}].");
+
+        return ['note' => $note, 'project_changed' => $before != $this->keep->project()->keys()];
+    }
+
+    /** @return array<string, mixed> */
+    private function rule(Fields $fields): array
+    {
+        $key = $fields->text('key');
+
+        $this->keep->project()->addKey($this->ruleFrom($key, $fields));
+        ($this->log)("Changed [{$key}] in keep.json.");
+
+        return ['note' => null, 'project_changed' => true];
+    }
+
+    /** @return array<string, mixed> */
+    private function forget(Fields $fields): array
+    {
+        $key = $fields->text('key');
+
+        if ($fields->optionalText('confirm') !== $key) {
+            throw new Refused(422, "Type {$key} to delete it everywhere.", 'confirm');
+        }
+
+        $locked = $this->keep->deleteEverywhere($key);
+        ($this->log)($locked === []
+            ? "Deleted [{$key}] everywhere."
+            : "Deleted [{$key}], except from [".implode('], [', $locked)."], which this login can't open.");
+
+        return ['note' => null, 'project_changed' => $locked === [], 'locked' => $locked];
+    }
+
+    private function environment(Fields $fields): Environment
+    {
+        return $this->keep->environment($fields->text('environment'));
+    }
+
+    private function ruleFrom(string $key, Fields $fields): KeyRule
+    {
+        return new KeyRule($key, $fields->flag('plain'), $fields->flag('optional'), $fields->texts('only'));
+    }
+
+    /** The page asks for the name too, but this is the check that counts. */
+    private function confirmProtected(Environment $environment, Fields $fields): void
+    {
+        if ($environment->definition->protected && $fields->optionalText('confirm') !== $environment->name()) {
+            throw new Refused(422, "[{$environment->name()}] is protected. Type its name first.", 'confirm');
+        }
+    }
+
+    /** Stops a save that would silently replace someone else's. */
+    private function ensureUnchanged(Environment $environment, string $key, Fields $fields): void
+    {
+        if (! hash_equals($this->mark($this->history($environment, $key)), $fields->text('was'))) {
+            throw new Refused(409, "Someone changed [{$key}] in [{$environment->name()}] while you had it open. Nothing was saved.", 'changed');
+        }
+    }
+
+    /** @return list<Version> newest first; empty if this environment has no value of its own */
+    private function history(Environment $environment, string $key): array
+    {
+        try {
+            return $environment->history($key);
+        } catch (KeyNotFound) {
+            return [];
+        }
+    }
+
+    /**
+     * Tells one value from another without showing either.
+     *
+     * @param  list<Version>  $history
+     */
+    private function mark(array $history): string
+    {
+        return $history === [] ? 'none' : hash_hmac('sha256', $history[0]->value ?? $history[0]->id, $this->secret);
+    }
+}

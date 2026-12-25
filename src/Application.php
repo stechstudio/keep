@@ -35,6 +35,7 @@ final class Application extends Console
             new Commands\RunCommand($keep),
             new Commands\ImportCommand($keep),
             new Shell\ShellCommand($keep),
+            new Ui\UiCommand($keep),
         ]);
     }
 
