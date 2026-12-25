@@ -1,12 +1,9 @@
 composer.lock
-workbench/
 vendor/
+node_modules/
 .env*
-env/
 CLAUDE.md
-*_PLAN.md
-.claude
-.keep
-node_modules
+.claude/
+.keep/
 docs/.vitepress/dist
 docs/.vitepress/cache

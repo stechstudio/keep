@@ -1,38 +1,17 @@
 #!/usr/bin/env php
 <?php
 
-// Handle global vs local installation
-if (file_exists(__DIR__ . '/../vendor/autoload.php')) {
-    $install = 'local';
-    require_once __DIR__ . '/../vendor/autoload.php';
-} elseif (file_exists(__DIR__ . '/../../../autoload.php')) {
-    $install = 'global';
-    require_once __DIR__ . '/../../../autoload.php';
-} else {
-    echo "Composer autoloader not found. Please run 'composer install'.\n";
+declare(strict_types=1);
+
+use STS\Keep\Application;
+
+$autoloader = $GLOBALS['_composer_autoload_path'] ?? dirname(__DIR__).'/vendor/autoload.php';
+
+if (! is_file($autoloader)) {
+    fwrite(STDERR, "Run composer install first.\n");
     exit(1);
 }
 
-use STS\Keep\KeepApplication;
-use STS\Keep\Enums\KeepInstall;
-use Symfony\Component\Console\Exception\CommandNotFoundException;
+require $autoloader;
 
-// Create and run the application
-$app = new KeepApplication(KeepInstall::from($install));
-
-try {
-    exit($app->run());
-} catch (CommandNotFoundException $e) {
-    // Extract the command name from the error message
-    preg_match('/Command "([^"]+)" is not defined/', $e->getMessage(), $matches);
-    $invalidCommand = $matches[1] ?? 'unknown';
-    
-    echo "\n";
-    echo "\033[41;37m Error: \"$invalidCommand\" is not a valid Keep command. \033[0m\n";
-    echo "\n";
-    echo "Use \033[32mkeep list\033[0m to see all available commands.\n";
-    echo "Use \033[32mkeep --help\033[0m for more information.\n";
-    echo "\n";
-    
-    exit(1);
-}
+exit((new Application)->run());

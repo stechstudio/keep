@@ -1,12 +1,5 @@
 parameters:
-    level: 5
+    level: 8
     paths:
         - src
-    excludePaths:
-        analyseAndScan:
-            - src/Laravel/SecretsServiceProvider.php.deferred (?)
-            - src/Data/KeepRepository.php.deferred (?)
-            - src/Contracts/KeepRepositoryInterface.php.deferred (?)
-            - src/Server/frontend/node_modules
-            - src/Services/Export/CacheExportService.php
-    reportUnmatchedIgnoredErrors: false
+        - bin/keep
