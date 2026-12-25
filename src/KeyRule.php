@@ -16,6 +16,10 @@ final readonly class KeyRule
         public bool $optional = false,
         public array $only = [],
     ) {
+        if (self::reserved($name)) {
+            throw new InvalidProject("[{$name}] can't be used as a key, because PHP uses that name itself.");
+        }
+
         if (! self::validName($name)) {
             throw new InvalidProject("[{$name}] can't be used as a key. Use letters, numbers and underscores, and don't start with a number.");
         }
@@ -23,7 +27,13 @@ final readonly class KeyRule
 
     public static function validName(string $name): bool
     {
-        return preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $name) === 1;
+        return preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $name) === 1 && ! self::reserved($name);
+    }
+
+    /** PHP sets these itself, so an app would never see their value. */
+    public static function reserved(string $name): bool
+    {
+        return in_array(strtolower($name), ['argc', 'argv'], true);
     }
 
     public function requiredIn(EnvironmentDefinition $environment): bool

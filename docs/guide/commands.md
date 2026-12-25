@@ -43,7 +43,9 @@ Every command exits with an error code when it fails. Messages go to standard er
 vendor/bin/keep set PASSPORT_PRIVATE_KEY --env=production --yes < private.key
 ```
 
-`set` also takes `--blank` for an empty value. When you add a new key, use `--plain`, `--optional` or `--only=ENV` to choose its [settings](./project-file.md#keys).
+Keep removes one line break from the end of piped input, because most programs add one.
+
+`set` also takes `--blank` for an empty value. When you add a new key, use `--plain`, `--optional` or `--only=ENV` to choose its [settings](./project-file.md#keys). To change them later, edit `keep.json` or use `keep ui`.
 
 Parameter Store erases a key's history when you delete its value, so you can't bring it back. With SOPS, the history comes from your git commits.
 
@@ -53,7 +55,7 @@ Parameter Store erases a key's history when you delete its value, so you can't b
 |---|---|
 | `status` | Show which keys are set, inherited, missing or locked in every environment |
 | `diff staging production` | List the keys that differ, without showing values |
-| `check --env=production` | Fail if a required key is missing |
+| `check --env=production` | Fail if a required key is missing. With SOPS, also fail if someone who isn't on the list can open a file. |
 
 ## Deliver
 

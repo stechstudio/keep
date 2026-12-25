@@ -61,4 +61,4 @@ The app needs every key listed here in every deployable environment, unless you 
 | `optional` | Don't stop a deploy when the key has no value |
 | `plain` | Not a secret, so show the value on screen. It's still stored encrypted. |
 
-`keep set` and `keep import` add new names for you.
+`keep set` and `keep import` add new names for you. `keys` must always be there, even as `{}`, because without it Keep couldn't tell that something is missing.

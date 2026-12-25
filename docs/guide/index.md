@@ -88,8 +88,10 @@ Then add this to your deploy script, after `composer install` and before the new
 
 ```sh
 vendor/bin/keep export --env=production --to=.env
-php artisan config:cache
+(umask 077 && php artisan config:cache)
 ```
+
+Run it as the user that PHP runs as. Both commands write a file with your secrets in it, and only that user can read them.
 
 If your site updates its code in one folder, read [Sites without a folder for each release](./deploying.md#sites-without-a-folder-for-each-release) first.
 

@@ -64,10 +64,12 @@ cmp .env before.env || fail "a failed export changed .env"
 
 printf '%s\n' "$secret" | $keep set DEPLOY_TEST --env=production --yes
 $keep check --env=production
+if DEPLOY_TEST=other $keep export --env=production --to=.env; then fail "export passed although a variable would win"; fi
 $keep export --env=production --to=.env
 
 echo "<?php return ['secret' => env('DEPLOY_TEST')];" > config/deploy-test.php
-php artisan config:cache
+(umask 077 && php artisan config:cache)
+[ "$(ls -l bootstrap/cache/config.php | cut -c1-10)" = "-rw-------" ] || fail "others can read the config cache"
 actual=$(php -r 'require "vendor/autoload.php"; $app = require "bootstrap/app.php";
     $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap(); echo config("deploy-test.secret");')
 [ "$actual" = "$secret" ] || fail "Laravel read a different value"

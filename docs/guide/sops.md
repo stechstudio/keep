@@ -68,7 +68,7 @@ Commit the change. Keep encrypts every value in those environments again, so you
 
 Servers work the same way. Create a key on each server, or one for each group of servers, and grant it the environments it deploys. An environment that [extends](./project-file.md#share-values-between-environments) another needs both.
 
-`keep doctor` lists who can open each environment.
+`keep doctor` lists who can open each environment. Run `keep check` in CI: it needs no key, and it fails if a merge brought back a file that someone you removed can open.
 
 ## Remove someone
 

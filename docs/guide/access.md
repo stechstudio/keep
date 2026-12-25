@@ -14,6 +14,8 @@ Each environment has its own encryption key, and `keep access:template` prints p
 
 Every environment has its own `read` and `manage` policies. AWS can't limit the `names` policy to one app, so it shows the names of all secrets in the account.
 
+With Secrets Manager, `read` also gives access to earlier values that AWS still keeps, so change a leaked secret where it was issued. With Parameter Store, `read` covers current values only.
+
 A policy covers one environment. A server that runs `production-us`, which [extends](./project-file.md#share-values-between-environments) `production`, needs `read` on both.
 
 ## A typical team

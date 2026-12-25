@@ -118,6 +118,30 @@ it('takes the shared value when asked, even over several lines', function () {
         ->and($result['differs'])->toBe([]);
 });
 
+it('keeps every line, whatever line endings the file has', function (string $end) {
+    $result = EnvFile::merge("A=1{$end}B=\"one{$end}two\"{$end}C=3{$end}", ['A' => '9', 'D' => '4'], take: ['A']);
+
+    expect(EnvFile::parse($result['content']))->toBe(['A' => '9', 'B' => "one\ntwo", 'C' => '3', 'D' => '4']);
+})->with(['unix' => "\n", 'windows' => "\r\n", 'old mac' => "\r"]);
+
+it('finds the right lines in an awkward file, or refuses', function (string $existing) {
+    $expected = array_replace(EnvFile::parse($existing), ['A' => 'x"\\', 'NEW' => "a\nb"]);
+
+    try {
+        $content = EnvFile::merge($existing, ['A' => 'x"\\', 'NEW' => "a\nb"], take: ['A'])['content'];
+    } catch (UnwritableValue) {
+        $content = null;
+    }
+
+    expect($content === null ? $expected : EnvFile::parse($content))->toEqual($expected);
+})->with([
+    'a comment with an open quote' => ["# note=\"x\nA=1\nB=2\n"],
+    'a note with an open quote' => ["B=2 # x=\"y\nA=1\n"],
+    'escaped backslashes and quotes' => ["B=\"one\\\\\"\nA=\"1\\\"\n2\"\nC=3\n"],
+    'the same key twice' => ["A=1\nB=2\nA=\"3\n4\"\n"],
+    'spaces, export and quoted names' => [" export  A = 1\n\n\"B\"=2\n'C'=3"],
+]);
+
 it('adds a line break before new lines when the file lacks one', function () {
     expect(EnvFile::merge('A=1', ['B' => '2'])['content'])->toBe("A=1\nB=2\n");
 });

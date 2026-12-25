@@ -130,6 +130,11 @@ final class Environment
             throw new MissingKeys("[{$this->name()}] is missing: ".implode(', ', $missing).'. Nothing was changed.');
         }
 
+        // Someone may have stored a value without Keep.
+        foreach ($values as $key => $value) {
+            $this->ensureStorable($key, $value);
+        }
+
         return $values;
     }
 
@@ -169,6 +174,10 @@ final class Environment
     /** Refuses a value that can't reach an app unchanged. */
     public function ensureStorable(string $key, string $value): void
     {
+        if (KeyRule::reserved($key)) {
+            throw new UnwritableValue("[{$key}] can't reach the app, because PHP uses that name itself. Choose another name.");
+        }
+
         if (! mb_check_encoding($value, 'UTF-8') || str_contains($value, "\0")) {
             throw new UnwritableValue("The value for [{$key}] isn't plain text. Encode it first, for example with base64.");
         }

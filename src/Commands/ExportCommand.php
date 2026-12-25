@@ -98,9 +98,36 @@ final class ExportCommand extends Command
             $this->note("Included, although keep.json doesn't list: ".implode(', ', $undeclared).'.');
         }
 
+        $this->ensureFileWins(array_intersect_key(EnvFile::parse($content), $values));
+
         EnvFile::write($path, $content);
 
         $this->note("Wrote [{$environment->name()}] to {$path}.");
+    }
+
+    /**
+     * Laravel uses an environment variable instead of the line in the file when it finds both.
+     *
+     * @param  array<string, string>  $values
+     */
+    private function ensureFileWins(array $values): void
+    {
+        $here = array_filter(array_map(getenv(...), array_combine(array_keys($values), array_keys($values))), is_string(...));
+        $winning = array_keys(array_diff_assoc($here, $values));
+
+        // Keep's own login can need these, so they may only be set for this command.
+        $aws = preg_grep('/^AWS_/', $winning) ?: [];
+        $others = array_diff($winning, $aws);
+
+        if ($others !== []) {
+            throw new CommandFailed('These are also set as environment variables here, with other values: '.implode(', ', $others)
+                .'. Laravel would use those instead of the file, so nothing was changed. Remove them where they are set, or run: unset '.implode(' ', $others));
+        }
+
+        if ($aws !== []) {
+            $this->note('These are also set as environment variables here, with other values: '.implode(', ', $aws)
+                .'. Laravel uses those instead of the file. Unset them before you run php artisan config:cache, unless your app should use them.');
+        }
     }
 
     private function read(string $path): string

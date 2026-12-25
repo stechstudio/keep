@@ -79,6 +79,38 @@ describe('export', function () {
             ->and(file_get_contents($this->file))->toContain('STRAY=1');
     });
 
+    it('stops when an environment variable would win over the file', function (string $options) {
+        ($this->store)('production-us')->set('B', 'hunter2');
+        file_put_contents($this->file, "OLD=1\n");
+        setVariable('B', 'from-the-server');
+
+        try {
+            expect(($this->export)($options))->toBe(1)
+                ->and($this->console->err)->toContain('B')->toContain('Laravel')->not->toContain('hunter2')->not->toContain('from-the-server')
+                ->and(file_get_contents($this->file))->toBe("OLD=1\n");
+
+            setVariable('B', 'hunter2');
+            expect(($this->export)($options))->toBe(0);
+        } finally {
+            setVariable('B', null);
+        }
+    })->with(['', '--merge']);
+
+    it('only warns about AWS variables, because the login may need them', function () {
+        ($this->store)('production-us')->set('B', '1');
+        ($this->store)('production-us')->set('AWS_ACCESS_KEY_ID', 'for-the-app');
+        $before = getenv('AWS_ACCESS_KEY_ID');
+        setVariable('AWS_ACCESS_KEY_ID', 'for-keep');
+
+        try {
+            expect(($this->export)())->toBe(0)
+                ->and($this->console->err)->toContain('AWS_ACCESS_KEY_ID')->toContain('config:cache')->not->toContain('for-the-app')
+                ->and(file_get_contents($this->file))->toContain('AWS_ACCESS_KEY_ID=for-the-app');
+        } finally {
+            setVariable('AWS_ACCESS_KEY_ID', $before === false ? null : $before);
+        }
+    });
+
     it('merges into a file without changing its lines', function () {
         file_put_contents($this->file, "# mine\nA=own\n");
         ($this->store)('production-us')->set('B', 'new');
@@ -138,6 +170,17 @@ describe('run', function () {
             ->and($this->console->err)->toContain('A, B')
             ->and(is_file($this->directory.'/ran'))->toBeFalse();
     });
+
+    it('refuses what it could only pass on incompletely', function (string $key, string $value) {
+        ($this->store)('production-us')->set($key, $value);
+
+        expect($this->console->run('run --env=production-us -- touch '.$this->directory.'/ran'))->toBe(1)
+            ->and($this->console->err)->toContain($key)->not->toContain('hunter2')
+            ->and(is_file($this->directory.'/ran'))->toBeFalse();
+    })->with([
+        'a name PHP uses itself' => ['ARGV', 'hunter2'],
+        'a value that would be cut off' => ['CUT', "hunter2\0rest"],
+    ]);
 
     it('fails when the program does not exist', function () {
         expect($this->console->run('run --env=production-us -- keep-no-such-program'))->toBeGreaterThan(0);

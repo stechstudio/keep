@@ -66,8 +66,16 @@ final class EnvFile
             $content .= "\n";
         }
 
+        $content .= self::render($added);
+        $result = self::parse($content);
+        $wrong = array_keys(array_diff_assoc($replace + $added, $result) + array_diff_key($present, $result));
+
+        if ($wrong !== []) {
+            throw new UnwritableValue('Laravel would not read these correctly after the change: '.implode(', ', $wrong).'. Look for a quote without a partner, then try again.');
+        }
+
         return [
-            'content' => $content.self::render($added),
+            'content' => $content,
             'added' => array_keys($added),
             'differs' => array_keys($differs),
         ];
@@ -124,7 +132,8 @@ final class EnvFile
         $entries = [];
         $open = false;
 
-        foreach (preg_split('/(?<=\n)/', $content, flags: PREG_SPLIT_NO_EMPTY) ?: [] as $line) {
+        // The same line endings the library knows: \r\n, \n and \r.
+        foreach (preg_split('/(?<=\n)|(?<=\r)(?!\n)/', $content, flags: PREG_SPLIT_NO_EMPTY) ?: [] as $line) {
             $quotes = substr_count(str_replace(['\\\\', '\\"'], '', $line), '"');
 
             if ($open) {
