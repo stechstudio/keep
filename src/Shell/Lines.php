@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace STS\Keep\Shell;
 
 use Closure;
-use STS\Keep\KeyRule;
 
 /** Reads the lines someone types, with editing, history and completion when the terminal has them. */
 final readonly class Lines
@@ -49,15 +48,15 @@ final readonly class Lines
         return trim($line);
     }
 
-    /** Whether a line may be in the history. People sometimes type a value after the key, though set doesn't take one. */
+    /**
+     * Whether a line may be in the history. People sometimes type a value after the key, though set
+     * doesn't take one, so no line that sets something is.
+     */
     public static function remembers(string $line): bool
     {
-        $words = array_map(fn (string $word) => trim($word, '"\''), preg_split('/\s+/', trim($line)) ?: []);
-        $words = array_values(array_filter($words, fn (string $word) => preg_match('/^--[a-z]+(=[a-z0-9-]+)?$/D', $word) !== 1));
+        $words = preg_split('/\s+/', strtolower(str_replace(['"', "'", '\\'], '', $line)));
 
-        return ! in_array($words[0] ?? '', ['set', 'se'], true)
-            || count($words) === 1
-            || (count($words) === 2 && KeyRule::validName($words[1]));
+        return array_intersect(['set', 'se'], $words ?: []) === [];
     }
 
     /** @return list<string> */

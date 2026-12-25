@@ -2,7 +2,7 @@
 
 Run each command as `vendor/bin/keep <command>`. Add `--help` to see every option.
 
-Choose an environment with `--env`, or set `KEEP_ENV` to stop repeating it. In a protected environment, commands that show or change values ask you to type its name. Scripts must pass `--yes` instead.
+Choose an environment with `--env`, or set `KEEP_ENV` to stop repeating it. In a protected environment, commands that show or change values ask you to type its name. Scripts must pass `--yes` instead. `export` and `run` don't ask, because deploys use them.
 
 Every command exits with an error code when it fails. Messages go to standard error, so you can safely pipe the output.
 

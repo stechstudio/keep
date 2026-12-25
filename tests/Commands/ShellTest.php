@@ -140,9 +140,7 @@ it('keeps a value out of the history when someone types it after the key', funct
     expect(Lines::remembers($line))->toBe($remembers);
 })->with([
     ['get DB_HOST', true],
-    ['set DB_HOST', true],
-    ['set DB_HOST --env=staging --blank', true],
-    ['set --plain DB_HOST', true],
+    ['get DB_HOST --reveal', true],
     ['diff local staging', true],
     ['run -- php artisan serve', true],
     ['set DB_HOST hunter2', false],
@@ -154,4 +152,10 @@ it('keeps a value out of the history when someone types it after the key', funct
     ['set DB_HOST "hunter2"', false],
     ['set DB_HOST -hunter2', false],
     ['set DB_HOST --Hunter2', false],
+    ['set DB_HOST --password', false],
+    ['-v set DB_HOST hunter2', false],
+    ['--no-ansi set DB_HOST hunter2', false],
+    ['--env staging set DB_HOST hunter2', false],
+    ['s"e"t DB_HOST hunter2', false],
+    ['SET DB_HOST hunter2', false],
 ]);

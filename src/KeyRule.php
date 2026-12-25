@@ -17,7 +17,7 @@ final readonly class KeyRule
         public array $only = [],
     ) {
         if (self::reserved($name)) {
-            throw new InvalidProject("[{$name}] can't be used as a key, because PHP uses that name itself.");
+            throw new InvalidProject("[{$name}] can't be used as a key, because PHP or Keep uses that name itself.");
         }
 
         if (! self::validName($name)) {
@@ -30,10 +30,10 @@ final readonly class KeyRule
         return preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $name) === 1 && ! self::reserved($name);
     }
 
-    /** PHP sets these itself, so an app would never see their value. */
+    /** PHP sets the first two itself and Keep sets the last, so an app might never see their value. */
     public static function reserved(string $name): bool
     {
-        return in_array(strtolower($name), ['argc', 'argv'], true);
+        return in_array(strtolower($name), ['argc', 'argv', 'keep_env'], true);
     }
 
     public function requiredIn(EnvironmentDefinition $environment): bool

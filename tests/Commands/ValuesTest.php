@@ -70,10 +70,11 @@ it('records rules for the key', function () {
     expect($this->console->project()->keys()['APP_NAME']->plain)->toBeTrue();
 });
 
-it('refuses names that PHP uses itself', function () {
-    expect($this->console->run('set argv --env=local', stdin: 'x'))->toBe(1)
+it('refuses names that PHP or Keep use themselves', function (string $name) {
+    expect($this->console->run("set {$name} --env=local", stdin: 'x'))->toBe(1)
+        ->and($this->console->err)->toContain('itself')
         ->and(($this->store)('local')->read())->toBe([]);
-});
+})->with(['argv', 'KEEP_ENV']);
 
 it('checks the rules before storing anything', function () {
     expect($this->console->run('set A --env=local --only=nowhere', stdin: 'x'))->toBe(1)
