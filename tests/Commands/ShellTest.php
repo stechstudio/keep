@@ -80,6 +80,12 @@ describe('a session', function () {
             ->and($after[1])->toContain('NOPE');
     })->with(['get DB_HOST -q', 'get DB_HOST --silent', 'get DB_HOST --no-ansi', 'get DB_HOST -vvv']);
 
+    it('keeps its colors after a command without them', function () {
+        ($this->shell)(['get DB_HOST --no-ansi', 'help'], '--env=local --ansi');
+
+        expect($this->console->out)->toContain("\e[");
+    });
+
     it('explains one command', function () {
         ($this->shell)(['help set']);
 

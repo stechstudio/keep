@@ -30,7 +30,7 @@ final class ShellCommand extends Command
     /** Makes this the environment for every command that doesn't name one. */
     public static function use(Environment $environment): void
     {
-        self::setVariable('KEEP_ENV', $environment->name());
+        self::remember($environment->name());
     }
 
     protected function handle(): int
@@ -52,7 +52,7 @@ final class ShellCommand extends Command
             return $this->loop();
         } finally {
             Prompt::cancelUsing(null);
-            self::setVariable('KEEP_ENV', $before);
+            self::remember($before);
         }
     }
 
@@ -101,15 +101,12 @@ final class ShellCommand extends Command
     private function settings(): Closure
     {
         $outputs = array_map(fn (OutputInterface $output) => [$output, $output->getVerbosity(), $output->isDecorated()], [$this->output, $this->error]);
-        $variable = getenv('SHELL_VERBOSITY');
 
-        return function () use ($outputs, $variable) {
+        return function () use ($outputs) {
             foreach ($outputs as [$output, $verbosity, $decorated]) {
                 $output->setVerbosity($verbosity);
                 $output->setDecorated($decorated);
             }
-
-            self::setVariable('SHELL_VERBOSITY', $variable === false ? null : $variable);
         };
     }
 
@@ -149,13 +146,14 @@ final class ShellCommand extends Command
     }
 
     /** Symfony only passes on variables that are in $_SERVER, so set it there too. */
-    private static function setVariable(string $name, ?string $value): void
+    private static function remember(?string $environment): void
     {
-        unset($_SERVER[$name], $_ENV[$name]);
-        putenv($value === null ? $name : "{$name}={$value}");
-
-        if ($value !== null) {
-            $_SERVER[$name] = $value;
+        if ($environment === null) {
+            putenv('KEEP_ENV');
+            unset($_SERVER['KEEP_ENV'], $_ENV['KEEP_ENV']);
+        } else {
+            putenv("KEEP_ENV={$environment}");
+            $_SERVER['KEEP_ENV'] = $environment;
         }
     }
 }
