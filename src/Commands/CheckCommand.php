@@ -60,17 +60,22 @@ final class CheckCommand extends Command
     private function passes(Environment $environment): bool
     {
         try {
-            $missing = $environment->missing();
+            $names = $environment->names();
         } catch (Locked|LoginExpired $e) {
             $this->fail("[{$environment->name()}] can't be checked. {$e->getMessage()}");
 
             return false;
         }
 
+        $missing = $environment->missingFrom($names);
+        $unusable = $environment->unusableNames($names);
+
         if ($missing !== []) {
             $this->fail("[{$environment->name()}] is missing: ".implode(', ', $missing).'.');
         }
 
-        return $missing === [];
+        array_map($this->fail(...), $unusable);
+
+        return $missing === [] && $unusable === [];
     }
 }

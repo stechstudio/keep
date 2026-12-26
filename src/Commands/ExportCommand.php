@@ -116,7 +116,7 @@ final class ExportCommand extends Command
         $winning = array_keys(array_diff_assoc($here, $values));
 
         // Keep's own login can need these, so they may only be set for this command.
-        $aws = preg_grep('/^AWS_/', $winning) ?: [];
+        $aws = array_intersect($winning, ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_PROFILE']);
         $others = array_diff($winning, $aws);
 
         if ($others !== []) {

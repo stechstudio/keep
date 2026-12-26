@@ -45,7 +45,7 @@ Add two lines to your deploy script, before the new release goes live:
 
 ```sh
 vendor/bin/keep export --env=production --to=.env
-php artisan config:cache
+(umask 077 && php artisan config:cache)
 ```
 
 On Laravel Cloud, run `vendor/bin/keep push --env=production` before you deploy.

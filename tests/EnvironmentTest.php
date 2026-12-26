@@ -26,28 +26,28 @@ it('uses the child value before the parent value and says where each came from',
     expect(array_map(fn ($value) => [$value->value, $value->from], $us->values()))
         ->toBe(['A' => ['shared', 'production'], 'B' => ['own', 'production-us']])
         ->and($us->names())->toBe(['A' => 'production', 'B' => 'production-us'])
-        ->and($us->missing())->toBe([]);
+        ->and($us->missingFrom($us->names()))->toBe([]);
 });
 
 it('lists required keys that have no value here or in the parent', function () {
     $this->stores->store('production')->set('A', 'shared');
 
-    expect($this->keep->environment('production-us')->missing())->toBe(['B'])
-        ->and($this->keep->environment('staging')->missing())->toBe(['A', 'B'])
-        ->and($this->keep->environment('production')->missing())->toBe([]);
+    expect($this->keep->environment('production-us')->missingFrom($this->keep->environment('production-us')->names()))->toBe(['B'])
+        ->and($this->keep->environment('staging')->missingFrom($this->keep->environment('staging')->names()))->toBe(['A', 'B'])
+        ->and($this->keep->environment('production')->missingFrom($this->keep->environment('production')->names()))->toBe([]);
 });
 
 it('counts a blank value as set', function () {
     $this->stores->store('local')->set('A', '');
     $this->stores->store('local')->set('B', 'x');
 
-    expect($this->keep->environment('local')->missing())->toBe([]);
+    expect($this->keep->environment('local')->missingFrom($this->keep->environment('local')->names()))->toBe([]);
 });
 
 it('never reports a locked environment as missing its keys', function (string $locked) {
     $this->stores->store($locked)->locked = true;
 
-    expect(fn () => $this->keep->environment('production-us')->missing())->toThrow(Locked::class)
+    expect(fn () => $this->keep->environment('production-us')->missingFrom($this->keep->environment('production-us')->names()))->toThrow(Locked::class)
         ->and(fn () => $this->keep->environment('production-us')->values())->toThrow(Locked::class);
 })->with(['production', 'production-us']);
 
@@ -58,7 +58,7 @@ it('tries the default login for names, but not for values', function () {
 
     $staging = $this->keep->environment('staging');
 
-    expect($staging->missing())->toBe(['B'])
+    expect($staging->missingFrom($staging->names()))->toBe(['B'])
         ->and(fn () => $staging->values())->toThrow(Locked::class);
 });
 

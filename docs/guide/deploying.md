@@ -17,7 +17,7 @@ Run both commands as the user that PHP runs as. `config:cache` copies your secre
 
 ## When Laravel sees another value
 
-An environment variable wins over a line in `.env`. If one is set with another value where you run `export`, Keep names it and stops. For variables that start with `AWS_` it only warns, because Keep's own login may need them. Keep can't see variables that are set elsewhere, such as in your PHP-FPM or container settings, so check those yourself.
+An environment variable wins over a line in `.env`. If one is set with another value where you run `export`, Keep names it and stops. For `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` and `AWS_PROFILE` it only warns, because Keep's own login may need them. If your app has its own values for these, unset them after `export` and before `config:cache`. Keep can't see variables that are set elsewhere, such as in your PHP-FPM or container settings, so check those yourself.
 
 Laravel's `env()` also changes a few values. `true`, `false`, `null` and `empty` become PHP values, and quotes around a whole value disappear.
 
@@ -35,7 +35,7 @@ If your site updates its code in one folder, a failed export still stops the dep
 vendor/bin/keep check --env=production
 ```
 
-`check` fails if a required secret is missing. It reads names, not values, so CI needs only the `names` policy. With SOPS it needs no key at all, and it also fails if a file is encrypted for someone who isn't on the list.
+`check` fails if a required secret is missing, or if a stored name can't be an environment variable. It reads names, not values, so CI needs only the `names` policy. With SOPS it needs no key at all, and it also fails if a file is encrypted for someone who isn't on the list.
 
 ## Several servers
 

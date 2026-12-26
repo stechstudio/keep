@@ -52,7 +52,7 @@ final class Environment
         $values = $this->parent?->values() ?? [];
 
         foreach ($this->store()->read($this->expected()) as $key => $value) {
-            $values[$key] = new Value($key, $value, $this->name());
+            $values[$key] = new Value((string) $key, $value, $this->name());
         }
 
         ksort($values);
@@ -75,21 +75,32 @@ final class Environment
         return $names;
     }
 
-    /** @return list<string> required keys with no value */
-    public function missing(): array
-    {
-        return $this->missingFrom($this->names());
-    }
-
     /**
      * @param  array<string, mixed>  $names  values or names already read, by key
-     * @return list<string>
+     * @return list<string> required keys that aren't among them
      */
     public function missingFrom(array $names): array
     {
         $required = array_filter($this->project->keys(), fn (KeyRule $rule) => $rule->requiredIn($this->definition));
 
         return array_keys(array_diff_key($required, $names));
+    }
+
+    /**
+     * Someone may have stored a value without Keep, under a name that no app can read.
+     *
+     * @param  array<array-key, string>  $names  each key and the environment that holds it
+     * @return list<string> what is wrong and how to fix it
+     */
+    public function unusableNames(array $names): array
+    {
+        $unusable = array_filter($names, fn (int|string $key) => ! KeyRule::validName((string) $key), ARRAY_FILTER_USE_KEY);
+
+        return array_map(
+            fn (int|string $key, string $from) => "[{$key}] in [{$from}] can't be an environment variable, because of its name. Remove it with: keep delete {$key} --env={$from}.",
+            array_keys($unusable),
+            $unusable,
+        );
     }
 
     /** @return array<string, KeyState> every listed or stored key */
@@ -124,7 +135,8 @@ final class Environment
     {
         $this->ensureDeployable();
 
-        $values = array_map(fn (Value $value) => $value->value, $this->values());
+        $stored = $this->values();
+        $values = array_map(fn (Value $value) => $value->value, $stored);
         $missing = $this->missingFrom($values + $present);
 
         if ($missing !== []) {
@@ -132,8 +144,14 @@ final class Environment
         }
 
         // Someone may have stored a value without Keep.
-        foreach ($values as $key => $value) {
-            $this->ensureStorable($key, $value);
+        foreach ($stored as $value) {
+            $this->ensureStorable($value->key, $value->value);
+        }
+
+        $unusable = $this->unusableNames(array_map(fn (Value $value) => $value->from, $stored));
+
+        if ($unusable !== []) {
+            throw new UnwritableValue(implode(' ', $unusable).' Nothing was changed.');
         }
 
         return $values;

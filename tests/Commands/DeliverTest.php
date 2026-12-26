@@ -111,6 +111,30 @@ describe('export', function () {
         }
     });
 
+    it('stops for an AWS variable that no login needs', function (string $name) {
+        ($this->store)('production-us')->set('B', '1');
+        ($this->store)('production-us')->set($name, 'for-the-app');
+        $before = getenv($name);
+        setVariable($name, 'from-the-server');
+
+        try {
+            expect(($this->export)())->toBe(1)
+                ->and($this->console->err)->toContain("unset {$name}")
+                ->and(file_exists($this->file))->toBeFalse();
+        } finally {
+            setVariable($name, $before === false ? null : $before);
+        }
+    })->with(['AWS_BUCKET', 'AWS_DEFAULT_REGION']);
+
+    it('names a key that someone stored without Keep and that no app can read', function (string $key, string $options) {
+        ($this->store)('production-us')->set('B', '1');
+        ($this->store)('production')->set($key, 'hunter2');
+
+        expect(($this->export)($options))->toBe(1)
+            ->and($this->console->err)->toContain("[{$key}]", '[production]')->not->toContain('hunter2')
+            ->and(file_exists($this->file))->toBeFalse();
+    })->with(['A-B', '123'])->with(['', '--merge']);
+
     it('merges into a file without changing its lines', function () {
         file_put_contents($this->file, "# mine\nA=own\n");
         ($this->store)('production-us')->set('B', 'new');

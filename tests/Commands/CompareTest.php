@@ -49,6 +49,15 @@ describe('check', function () {
             ->and($this->console->err)->toContain('[local]')->toContain('B')->not->toContain('PROD_ONLY');
     });
 
+    it('fails for a name that would stop the export', function (string $key) {
+        foreach (['A', 'B', $key] as $name) {
+            ($this->store)('local')->set($name, '1');
+        }
+
+        expect($this->console->run('check --env=local'))->toBe(1)
+            ->and($this->console->err)->toContain("[{$key}] in [local]");
+    })->with(['A-B', '123', 'argv']);
+
     it('covers every deployable environment by default', function () {
         foreach (['local', 'staging', 'production'] as $environment) {
             ($this->store)($environment)->set('A', '1');
