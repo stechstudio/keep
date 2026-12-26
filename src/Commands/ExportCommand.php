@@ -1,159 +1,139 @@
 <?php
 
+declare(strict_types=1);
+
 namespace STS\Keep\Commands;
 
-use Illuminate\Filesystem\Filesystem;
-use STS\Keep\Commands\Concerns\GathersInput;
-use STS\Keep\Commands\Concerns\ResolvesTemplates;
-use STS\Keep\Services\Export\DirectExportService;
-use STS\Keep\Services\Export\TemplateParseService;
-use STS\Keep\Services\Export\TemplatePreserveService;
-use STS\Keep\Services\OutputWriter;
+use STS\Keep\EnvFile;
+use STS\Keep\Environment;
+use STS\Keep\Exceptions\CommandFailed;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Input\InputOption;
 
-class ExportCommand extends BaseCommand
+use function Laravel\Prompts\confirm;
+
+#[AsCommand('export', 'Write an environment to a .env file, or stop if a required key has no value')]
+final class ExportCommand extends Command
 {
-    use GathersInput, ResolvesTemplates;
-
-    public $signature = 'export
-        {--format=env : Output format (env, json, or csv)}
-        {--template= : Template file path, or auto-discover {env}.env if no path given}
-        {--all : Include all vault secrets, not just template placeholders}
-        {--missing=fail : How to handle missing secrets: fail|remove|blank|skip}
-        {--file= : Output file path (default: stdout)}
-        {--overwrite : Overwrite existing output file}
-        {--append : Append to existing output file}
-        {--env= : Environment to export secrets from}
-        {--vault= : Vault(s) to use (comma-separated, auto-detected from template if not specified)}
-        {--only= : Only include keys matching this pattern (e.g. DB_*)}
-        {--except= : Exclude keys matching this pattern (e.g. MAIL_*)}';
-
-    public $description = 'Export secrets from vaults with flexible output options';
-
-    protected DirectExportService $directExport;
-
-    protected TemplatePreserveService $templatePreserve;
-
-    protected TemplateParseService $templateParse;
-
-    public function __construct(Filesystem $filesystem)
+    protected function configure(): void
     {
-        parent::__construct($filesystem);
-
-        $outputWriter = new OutputWriter($filesystem);
-
-        $this->directExport = new DirectExportService($outputWriter);
-        $this->templatePreserve = new TemplatePreserveService($outputWriter);
-        $this->templateParse = new TemplateParseService($outputWriter);
+        $this->addEnvironmentOption()
+            ->addOption('to', null, InputOption::VALUE_REQUIRED, 'The file to write')
+            ->addOption('merge', null, InputOption::VALUE_NONE, "Only add keys the file doesn't have")
+            ->addOption('take', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'With --merge, replace this key in the file. Repeat it for more')
+            ->addYesOption();
     }
 
-    public function process()
+    protected function handle(): int
     {
-        // Gather all options including environment
-        $options = array_merge($this->options(), [
-            'env' => $this->env(),
-        ]);
+        $path = $this->input->getOption('to');
 
-        // Resolve template path if needed
-        if ($this->hasOption('template')) {
-            $templateOption = $this->option('template');
-            
-            if ($templateOption === null) {
-                // Template flag provided without value, auto-discover based on environment
-                $templatePath = $this->resolveTemplateForEnv($options['env']);
-                $options['template'] = $templatePath;
-            } elseif ($templateOption !== false) {
-                // Value provided, use as-is
-                $options['template'] = $templateOption;
+        if (! is_string($path) || $path === '') {
+            throw new CommandFailed('Choose a file with --to, for example --to=.env.');
+        }
+
+        if ($this->input->getOption('take') !== [] && ! $this->input->getOption('merge')) {
+            throw new CommandFailed('--take only works with --merge. Without it, the whole file is replaced.');
+        }
+
+        $environment = $this->environment();
+        $existing = is_file($path) ? $this->read($path) : '';
+
+        return $this->input->getOption('merge')
+            ? $this->merge($environment, $path, $existing)
+            : $this->replace($environment, $path, $existing);
+    }
+
+    private function replace(Environment $environment, string $path, string $existing): int
+    {
+        $values = $environment->deployableValues();
+        $content = EnvFile::render($values);
+
+        // A deploy replaces the file every time. A person may not expect to lose their own lines.
+        if ($existing !== '' && $this->interactive() && ! $this->input->getOption('yes')) {
+            $lost = array_keys(array_diff_key(EnvFile::parse($existing), $values));
+
+            if ($lost !== [] && ! confirm("This removes from {$path}: ".implode(', ', $lost).'. Continue?', default: false, hint: 'Use --merge to keep your own lines.')) {
+                return self::FAILURE;
             }
         }
 
-        // Route to appropriate service based on options
-        if (! isset($options['template'])) {
-            // Direct export mode
-            return $this->directExport->handle($options, $this->output);
-        }
+        $this->write($environment, $values, $path, $content);
 
-        if (in_array($this->option('format'), ['json', 'csv'])) {
-            // Template with JSON/CSV output - parse mode
-            return $this->templateParse->handle($options, $this->output);
-        }
-
-        // Template with env output - preserve mode
-        return $this->templatePreserve->handle($options, $this->output);
-    }
-    
-    /**
-     * Override to avoid trying to get 'key' argument which doesn't exist
-     */
-    protected function key()
-    {
-        return null;
-    }
-    
-    /**
-     * Override to avoid prompting in non-interactive mode during error handling
-     */
-    protected function vaultName($prompt = 'Vault', $cacheName = 'vaultName'): string
-    {
-        // If we have the vault option, use it
-        if ($this->hasOption('vault') && $this->option('vault')) {
-            return $this->option('vault');
-        }
-        
-        // In non-interactive mode, return empty string to avoid prompting
-        if ($this->option('no-interaction')) {
-            return '';
-        }
-        
-        // Otherwise use parent implementation
-        return parent::vaultName($prompt, $cacheName);
+        return self::SUCCESS;
     }
 
-    /**
-     * Get the console command help text.
-     */
-    public function getHelp(): string
+    private function merge(Environment $environment, string $path, string $existing): int
     {
-        return <<<'HELP'
-        The <info>export</info> command provides flexible options for exporting secrets from vaults.
+        /** @var list<string> $take */
+        $take = $this->input->getOption('take');
+        $values = $environment->deployableValues(EnvFile::parse($existing));
+        $unknown = array_diff($take, array_keys($values));
 
-        <comment>Operation Modes:</comment>
+        if ($unknown !== []) {
+            throw new CommandFailed("[{$environment->name()}] has no value for: ".implode(', ', $unknown).'.');
+        }
 
-        1. <info>Direct Export</info> - Export all secrets from specified vaults
-           <comment>keep export --env=production --format=json</comment>
+        $merged = EnvFile::merge($existing, $values, $take);
 
-        2. <info>Template Mode</info> - Use a template file with placeholders
-           <comment>keep export --env=production --template=.env.template</comment>
-           <comment>keep export --env=production --template</comment>  # Auto-uses env/production.env
+        $this->write($environment, $values, $path, $merged['content']);
 
-        <comment>Template Placeholders:</comment>
-        Templates use the syntax <info>{vault:key}</info> which will be replaced with actual values:
-        
-        <comment>Example .env.template:</comment>
-        # Database Configuration
-        DB_HOST={aws-ssm:database/host}
-        DB_PORT=3306  # Static value
-        DB_PASSWORD={aws-secrets:db-password}
+        if ($merged['added'] !== []) {
+            $this->note('Added: '.implode(', ', $merged['added']).'.');
+        }
 
-        <comment>Missing Secret Strategies (--missing):</comment>
-        - <info>fail</info>    - Stop with error if secret not found (default)
-        - <info>remove</info>  - Replace with comment: # Removed missing secret
-        - <info>blank</info>   - Leave value empty: KEY=
-        - <info>skip</info>    - Keep placeholder unchanged: KEY={vault:key}
+        if ($merged['differs'] !== []) {
+            $this->note('Your file has a different value for: '.implode(', ', $merged['differs']).'. Use --take=KEY to replace yours.');
+        }
 
-        <comment>Examples:</comment>
+        return self::SUCCESS;
+    }
 
-        # Export all secrets from all vaults to stdout
-        <comment>keep export --env=production</comment>
+    /** @param array<string, string> $values */
+    private function write(Environment $environment, array $values, string $path, string $content): void
+    {
+        $undeclared = $environment->undeclared($values);
 
-        # Export specific vaults to JSON file
-        <comment>keep export --env=production --vault=ssm,secrets --format=json --file=secrets.json</comment>
+        if ($undeclared !== []) {
+            $this->note("Included, although keep.json doesn't list: ".implode(', ', $undeclared).'.');
+        }
 
-        # Use template and include all additional secrets
-        <comment>keep export --env=production --template=.env.template --all --file=.env</comment>
+        $this->ensureFileWins(array_intersect_key(EnvFile::parse($content), $values));
 
-        # Filter exported secrets
-        <comment>keep export --env=production --only="DB_*,API_*" --except="*_SECRET"</comment>
-        HELP;
+        EnvFile::write($path, $content);
+
+        $this->note("Wrote [{$environment->name()}] to {$path}.");
+    }
+
+    /**
+     * Laravel uses an environment variable instead of the line in the file when it finds both.
+     *
+     * @param  array<string, string>  $values
+     */
+    private function ensureFileWins(array $values): void
+    {
+        $here = array_filter(array_map(getenv(...), array_combine(array_keys($values), array_keys($values))), is_string(...));
+        $winning = array_keys(array_diff_assoc($here, $values));
+
+        // Keep's own login can need these, so they may only be set for this command.
+        $aws = array_intersect($winning, ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_PROFILE']);
+        $others = array_diff($winning, $aws);
+
+        if ($others !== []) {
+            throw new CommandFailed('These are also set as environment variables here, with other values: '.implode(', ', $others)
+                .'. Laravel would use those instead of the file, so nothing was changed. Remove them where they are set, or run: unset '.implode(' ', $others));
+        }
+
+        if ($aws !== []) {
+            $this->note('These are also set as environment variables here, with other values: '.implode(', ', $aws)
+                .'. Laravel uses those instead of the file. Unset them before you run php artisan config:cache, unless your app should use them.');
+        }
+    }
+
+    private function read(string $path): string
+    {
+        $content = @file_get_contents($path);
+
+        return $content !== false ? $content : throw new CommandFailed("Can't read [{$path}].");
     }
 }

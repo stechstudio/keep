@@ -1,218 +1,163 @@
 <?php
 
+declare(strict_types=1);
+
 namespace STS\Keep\Commands;
 
-use Illuminate\Support\Str;
-use STS\Keep\Commands\Concerns\ConfiguresVaults;
-use STS\Keep\Commands\Concerns\ValidatesEnvs;
-use STS\Keep\Data\Settings;
-use STS\Keep\Facades\Keep;
+use STS\Keep\Exceptions\CommandFailed;
+use STS\Keep\Project;
+use STS\Keep\Stores\Sops\Key;
+use STS\Keep\Stores\Sops\Recipients;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\confirm;
-use function Laravel\Prompts\info;
-use function Laravel\Prompts\multiselect;
-use function Laravel\Prompts\note;
+use function Laravel\Prompts\select;
 use function Laravel\Prompts\text;
 
-class InitCommand extends BaseCommand
+#[AsCommand('init', 'Set up Keep in this project')]
+final class InitCommand extends Command
 {
-    use ConfiguresVaults, ValidatesEnvs;
+    private const STORES = [
+        'aws-ssm' => 'AWS Parameter Store (about $1 a month for each environment)',
+        'aws-secrets-manager' => 'AWS Secrets Manager (about $1 a month for each environment, plus $0.40 for each key in it)',
+        'sops' => 'Encrypted files in git, with SOPS (free)',
+    ];
 
-    protected $signature = 'init';
-
-    protected $description = 'Initialize Keep settings for your project';
-
-    protected function requiresInitialization(): bool
+    protected function configure(): void
     {
-        return false; // init command should work whether initialized or not
+        $this->addOption('app', null, InputOption::VALUE_REQUIRED, 'A short name for the app')
+            ->addOption('store', null, InputOption::VALUE_REQUIRED, 'Where to keep secrets: '.implode(' or ', Project::STORES))
+            ->addOption('region', null, InputOption::VALUE_REQUIRED, 'The AWS region')
+            ->addOption('account', null, InputOption::VALUE_REQUIRED, 'The AWS account ID. Defaults to the one you are signed in to')
+            ->addOption('public-key', null, InputOption::VALUE_REQUIRED, 'Your age public key, for SOPS. Defaults to the one on this machine')
+            ->addOption('environments', null, InputOption::VALUE_REQUIRED, 'The environments, separated by commas');
     }
 
-    protected function process()
+    protected function handle(): int
     {
-        // Welcome message
-        info('🔐  Keep Configuration');
-        note('Configure Keep settings for your project. Run this anytime to review or update your settings.');
-
-        $existingSettings = Keep::getSettings();
-
-        // Gather basic configuration
-        $appName = text(
-            label: 'What is your application name?',
-            placeholder: 'My Awesome App',
-            default: $existingSettings['app_name'] ?? $this->detectAppName()
-        );
-
-        $namespace = text(
-            label: 'All secrets will be prefixed with this namespace. Would you like to change it?',
-            default: $existingSettings['namespace'] ?? Str::slug($appName)
-        );
-
-        $envs = multiselect(
-            label: 'Which environments do you want to manage secrets for?',
-            options: [
-                'local' => 'Local (development)',
-                'qa' => 'QA (test team validation)',
-                'uat' => 'UAT (stakeholder testing)',
-                'staging' => 'Staging (pre-production)',
-                'sandbox' => 'Sandbox (demos / experiments)',
-                'production' => 'Production (live)',
-                'custom' => '➕ Add custom environment...',
-            ],
-            default: $existingSettings['envs'] ?? ['local', 'staging', 'production'],
-            scroll: 6,
-            hint: 'You can add more later with "keep env:add". Toggle with space bar, confirm with enter.',
-        );
-
-        // Handle custom environment input
-        if (in_array('custom', $envs)) {
-            $envs = array_diff($envs, ['custom']); // Remove 'custom' from list
-
-            $customEnvs = text(
-                label: 'Enter custom environment names (comma-separated, lowercase only)',
-                placeholder: 'e.g., dev2, demo, integration',
-                validate: fn ($value) => $this->validateCustomEnvsInput($value)
-            );
-
-            $customEnvsList = array_map('trim', explode(',', $customEnvs));
-            $envs = array_merge($envs, $customEnvsList);
+        if (is_file($this->keep->directory.'/'.Project::FILE)) {
+            throw new CommandFailed('This project already has a '.Project::FILE.'.');
         }
 
-        // Create configuration structure
-        $this->createKeepDirectory();
-        $this->createGlobalSettings($appName, $namespace, $envs, $existingSettings);
+        $app = $this->answer('app', fn () => text('What should Keep call this app?', default: $this->suggestedName(), required: true, hint: 'It becomes part of every secret\'s name and is hard to change later.'));
+        $store = $this->answer('store', fn () => (string) select('Where do you want to keep secrets?', self::STORES));
 
-        info('✅ Configuration updated successfully!');
+        $steps = $store === 'sops' ? $this->useSops($app) : $this->useAws($app, $store);
+        $steps[] = 'vendor/bin/keep import .env --env=local';
 
-        // Offer to create first vault if none exist (but not in non-interactive mode)
-        if (Keep::getConfiguredVaults()->isEmpty() && ! $this->option('no-interaction')) {
-            info('🗄️  Vault Setup');
-            note('You\'ll need at least one vault to store your secrets.');
+        $this->note("Next:\n".implode("\n", array_map(fn (int $n, string $step) => "  {$n}. {$step}", range(1, count($steps)), $steps)));
 
-            if (confirm('Would you like to set up your first vault now?', true)) {
-                $result = $this->configureNewVault();
+        return self::SUCCESS;
+    }
 
-                if ($result) {
-                    $this->offerWorkspaceSetup();
-                    $this->offerIamPolicy();
+    /** @return list<string> what to do next */
+    private function useAws(string $app, string $store): array
+    {
+        $region = $this->answer('region', fn () => text('Which AWS region?', default: getenv('AWS_REGION') ?: getenv('AWS_DEFAULT_REGION') ?: 'us-east-1', required: true));
+        $environments = $this->environments();
+        $needs = $this->keep->stores->needs($store);
+        $account = $this->input->getOption('account') ?? ($needs === null ? $this->keep->stores->accountId($app, $region) : null);
 
-                    note('🎉 All set! Your Keep configuration is ready to use.');
-                    note('Next step: Set your first secret with: keep set MY_SECRET');
-                } else {
-                    note('No worries! You can add a vault later with: keep vault:add');
-                }
-            } else {
-                note('No worries! You can add a vault later with: keep vault:add');
+        $this->create(array_filter(['app' => $app, 'store' => $store, 'region' => $region, 'account' => $account]), $environments);
+
+        $this->note('Wrote '.Project::FILE.'. Commit it: it holds names and settings, never secrets.');
+
+        $this->note('AWS charges about $1 a month for each environment\'s encryption key'.($store === 'aws-secrets-manager'
+            ? ', plus about $0.40 a month for each secret in it.'
+            : '.'));
+
+        $this->note($account === null
+            ? "Keep couldn't tell which AWS account you use. Add \"account\" to ".Project::FILE.' so nobody can use the wrong one by mistake.'
+            : "Keep will only use AWS account {$account}. If an environment lives in another one, give it its own \"account\".");
+
+        return [
+            ...$needs === null ? [] : [$needs],
+            'vendor/bin/keep access:template, then deploy the template it prints',
+        ];
+    }
+
+    /** @return list<string> what to do next */
+    private function useSops(string $app): array
+    {
+        // It could name people nobody remembers, and they would get to read everything.
+        if (is_file($this->keep->directory.'/'.Recipients::FILE)) {
+            throw new CommandFailed('There is no '.Project::FILE.' here, but there is a '.Recipients::FILE.', which says who can open secrets. If this project used Keep before, bring '.Project::FILE.' back from git. To start over, move the .keep folder away first.');
+        }
+
+        $environments = $this->environments();
+        $publicKey = $this->input->getOption('public-key')
+            ?? Key::publicKeyHere()
+            ?? ($this->interactive() ? text('What is your age public key?', placeholder: 'age1…', hint: "It's safe to share. Leave this empty if you don't have one yet.") : '');
+
+        $recipients = Recipients::load($this->keep->directory);
+
+        foreach ($publicKey === '' ? [] : array_keys($environments) as $environment) {
+            $recipients = $recipients->with($environment, $publicKey, null);
+        }
+
+        $this->create(['app' => $app, 'store' => 'sops'], $environments);
+
+        $needs = $this->keep->stores->needs('sops');
+        $steps = $needs === null ? [] : [$needs];
+
+        if ($publicKey === '') {
+            $this->note('Wrote '.Project::FILE.'. Commit it: it holds names and settings, never secrets.');
+
+            $file = str_replace((string) getenv('HOME'), '$HOME', Key::defaultFile());
+            $steps[] = 'Install age (https://github.com/FiloSottile/age), then create your key: mkdir -p "'.dirname($file).'" && age-keygen -o "'.$file.'"';
+
+            foreach (array_keys($environments) as $environment) {
+                $steps[] = "vendor/bin/keep grant {$environment} <your public key>";
             }
         } else {
-            if (Keep::getConfiguredVaults()->isEmpty()) {
-                note('Next steps:');
-                note('• Add your first vault: keep vault:add');
-                note('• Set your first secret: keep set MY_SECRET');
-            }
+            $recipients->save();
+            $this->note('Wrote '.Project::FILE.' and '.Recipients::FILE.". Commit both. Only you can open the environments so far, with {$publicKey}.");
+            $this->note("Back up your private key. Without it, nobody can open these secrets until you've added someone else.");
         }
+
+        $this->note('Require a review for changes in .keep/: anyone who can push can replace a secret, even one they can\'t read.');
+
+        return $steps;
     }
 
-    private function offerWorkspaceSetup(): void
+    /**
+     * @param  array<string, string>  $settings
+     * @param  array<string, object>  $environments
+     */
+    private function create(array $settings, array $environments): void
     {
-        if ($this->option('no-interaction')) {
-            return;
-        }
-
-        info('');
-        info('🎯 Workspace Setup');
-        note('A workspace lets you select which vaults and environments you personally work with.');
-
-        if (confirm('Would you like to configure your workspace now?', true)) {
-            $this->call('workspace');
-        } else {
-            note('You can configure your workspace later with: keep workspace');
-        }
+        Project::create($this->keep->directory, $settings + ['environments' => $environments, 'keys' => (object) []]);
     }
 
-    private function offerIamPolicy(): void
+    /** @param callable(): string $ask */
+    private function answer(string $option, callable $ask): string
     {
-        if ($this->option('no-interaction')) {
-            return;
-        }
+        $given = $this->input->getOption($option);
 
-        info('');
-
-        if (confirm('Would you like to generate the IAM policy JSON for your setup?', false)) {
-            $this->call('iam');
-        } else {
-            note('You can generate it anytime with: keep iam');
-        }
+        return match (true) {
+            is_string($given) && $given !== '' => $given,
+            $this->interactive() => $ask(),
+            default => throw new CommandFailed("Add --{$option}."),
+        };
     }
 
-    private function detectAppName(): string
+    /** @return array<string, object> */
+    private function environments(): array
     {
-        $cwd = getcwd();
+        $names = $this->input->getOption('environments')
+            ?? ($this->interactive() ? text('Which environments?', default: 'local, staging, production', required: true) : 'local,staging,production');
 
-        // Try to detect from composer.json
-        if (file_exists($cwd.'/composer.json')) {
-            $composer = json_decode(file_get_contents($cwd.'/composer.json'), true);
-            if (isset($composer['name'])) {
-                $parts = explode('/', $composer['name']);
+        $environments = [];
 
-                return end($parts);
-            }
+        foreach (array_filter(array_map(trim(...), explode(',', $names))) as $name) {
+            $environments[$name] = (object) (str_starts_with($name, 'production') ? ['protected' => true] : []);
         }
 
-        // Try to detect from package.json
-        if (file_exists($cwd.'/package.json')) {
-            $package = json_decode(file_get_contents($cwd.'/package.json'), true);
-            if (isset($package['name'])) {
-                return $package['name'];
-            }
-        }
-
-        // Fall back to directory name
-        return basename($cwd);
+        return $environments;
     }
 
-    private function createKeepDirectory(): void
+    private function suggestedName(): string
     {
-        $keepDir = getcwd().'/.keep';
-
-        $this->filesystem->ensureDirectoryExists($keepDir);
-        $this->filesystem->ensureDirectoryExists($keepDir.'/vaults');
-        $this->filesystem->ensureDirectoryExists($keepDir.'/local');
-        
-        // Create .gitignore to exclude local directory
-        $gitignorePath = $keepDir.'/.gitignore';
-        if (!file_exists($gitignorePath)) {
-            $gitignoreContent = "# Ignore local user-specific files\nlocal/\n\n# But ensure this .gitignore file is tracked\n!.gitignore\n";
-            file_put_contents($gitignorePath, $gitignoreContent);
-        }
-    }
-
-    private function createGlobalSettings(string $appName, string $namespace, array $envs, array $existingSettings): void
-    {
-        Settings::fromArray([
-            'app_name' => $appName,
-            'namespace' => $namespace,
-            'default_vault' => $existingSettings['default_vault'] ?? null,
-            'envs' => $envs,
-            'created_at' => $existingSettings['created_at'] ?? date('c'),
-            'updated_at' => date('c'),
-            'version' => '1.0',
-        ])->save();
-    }
-
-    private function validateCustomEnvsInput(string $value): ?string
-    {
-        if (empty($value)) {
-            return 'Please enter at least one custom environment name';
-        }
-
-        $envs = array_map('trim', explode(',', $value));
-        foreach ($envs as $env) {
-            $error = $this->getEnvValidationError($env);
-            if ($error) {
-                return $error;
-            }
-        }
-
-        return null;
+        return trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower(basename($this->keep->directory))), '-');
     }
 }

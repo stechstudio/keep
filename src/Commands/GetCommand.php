@@ -1,29 +1,39 @@
 <?php
 
+declare(strict_types=1);
+
 namespace STS\Keep\Commands;
 
-use function Laravel\Prompts\table;
+use Symfony\Component\Console\Attribute\AsCommand;
 
-class GetCommand extends BaseCommand
+#[AsCommand('get', 'Show one value')]
+final class GetCommand extends Command
 {
-    public $signature = 'get 
-        {key? : The secret key}
-        {--format=table : table|json|raw} 
-        {--vault= : The vault to use}
-        {--env= : The environment to use}';
-
-    public $description = 'Get the value of a secret in a specified vault and environment';
-
-    public function process()
+    protected function configure(): void
     {
-        $context = $this->vaultContext();
-        $secret = $context->createVault()->get($this->key());
+        $this->addKeyArgument('The key to show')
+            ->addEnvironmentOption()
+            ->addRevealOption()
+            ->addYesOption();
+    }
 
-        match ($this->option('format')) {
-            'table' => table(['Key', 'Value', 'Rev'], [$secret->forTable()]),
-            'json' => $this->line(json_encode($secret->only(['key', 'value', 'revision']), JSON_PRETTY_PRINT)),
-            'raw' => $this->line($secret->value()),
-            default => $this->error('Invalid format option. Supported formats are: table, json, raw.'),
-        };
+    protected function handle(): int
+    {
+        $key = (string) $this->input->getArgument('key');
+        $environment = $this->environment();
+
+        if ($this->revealing()) {
+            $this->confirmProtected($environment, "reveal [{$key}]");
+        }
+
+        $value = $environment->value($key);
+
+        $this->line($this->revealing() ? $value->value : $this->display($key, $value->value));
+
+        if ($value->from !== $environment->name()) {
+            $this->note("This comes from [{$value->from}].");
+        }
+
+        return self::SUCCESS;
     }
 }

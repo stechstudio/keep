@@ -1,98 +1,64 @@
 <?php
 
+declare(strict_types=1);
+
 namespace STS\Keep\Commands;
 
-use STS\Keep\Data\Collections\FilterCollection;
-use STS\Keep\Data\Collections\SecretHistoryCollection;
-use STS\Keep\Data\Filters\DateFilter;
-use STS\Keep\Data\Filters\StringFilter;
-use STS\Keep\Data\SecretHistory;
+use STS\Keep\Stores\Version;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\table;
-
-class HistoryCommand extends BaseCommand
+#[AsCommand('history', "Show a key's earlier values, newest first")]
+final class HistoryCommand extends Command
 {
-    public $signature = 'history 
-        {key? : The secret key}
-        {--limit=10 : Maximum number of history entries to return} 
-        {--format=table : table|json}
-        {--user= : Filter by user who modified the secret (partial match)}
-        {--since= : Filter entries since this date (e.g., "7 days ago", "2024-01-01")}
-        {--before= : Filter entries before this date (e.g., "2024-12-31")} 
-        {--vault= : The vault to use}
-        {--env= : The environment to use}
-        {--unmask : Show full secret values instead of masked values}';
-
-    public $description = 'Display change history for a secret';
-
-    public function process()
+    protected function configure(): void
     {
-        $key = $this->key();
-        $limit = (int) $this->option('limit');
-        $context = $this->vaultContext();
-        $vault = $context->createVault();
+        $this->addKeyArgument('The key to look up')
+            ->addEnvironmentOption()
+            ->addRevealOption()
+            ->addYesOption()
+            ->addOption('json', null, InputOption::VALUE_NONE, 'Print JSON');
+    }
 
-        $historyCollection = $vault->history($key, new FilterCollection(array_filter([
-            'user' => $this->option('user') ? new StringFilter($this->option('user')) : null,
-            'since' => $this->option('since') ? new DateFilter($this->option('since')) : null,
-            'before' => $this->option('before') ? new DateFilter($this->option('before')) : null,
-        ])), $limit);
+    protected function handle(): int
+    {
+        $key = (string) $this->input->getArgument('key');
+        $environment = $this->environment();
 
-        if ($historyCollection->isEmpty()) {
-            // For JSON format, output empty array; for table format, show message
-            if ($this->option('format') === 'json') {
-                $this->line('[]');
-            } else {
-                $this->info("No history found for secret [{$key}]");
-            }
+        if ($this->revealing()) {
+            $this->confirmProtected($environment, "reveal the history of [{$key}]");
+        }
+
+        $history = $environment->history($key);
+
+        if ($this->input->getOption('json')) {
+            $this->json(array_map(fn (Version $version) => $this->describe($key, $version), $history));
 
             return self::SUCCESS;
         }
 
-        // Apply masking if not unmasked
-        if (! $this->option('unmask')) {
-            $historyCollection = $historyCollection->withMaskedValues();
+        $this->table(['Version', 'Value', 'Changed', 'By'], array_map(fn (Version $version) => [
+            $version->id,
+            $version->value === null ? "(can't open)" : $this->display($key, $version->value),
+            $version->changedAt?->format('Y-m-d H:i T') ?? '',
+            $version->changedBy ?? '',
+        ], $history));
+
+        if ($history[0]->deleted) {
+            $this->note("[{$key}] was deleted from [{$environment->name()}]. To bring it back, run keep restore with a version.");
         }
 
-        $result = match ($this->option('format')) {
-            'table' => $this->displayTable($historyCollection, $key),
-            'json' => $this->displayJson($historyCollection),
-            default => false,
-        };
-
-        if ($result === false) {
-            $this->error('Invalid format option. Supported formats are: table, json.');
-
-            return self::FAILURE;
-        }
+        return self::SUCCESS;
     }
 
-    protected function displayTable(SecretHistoryCollection $historyCollection, string $key): bool
+    /** @return array<string, string|bool|null> */
+    private function describe(string $key, Version $version): array
     {
-        $this->line("History for secret: <info>{$key}</info>");
-
-        $rows = $historyCollection->map(function (SecretHistory $history) {
-            return [
-                'Version' => $history->version(),
-                'Value' => $history->value() ?? '<null>',
-                'Type' => $history->dataType(),
-                'Modified Date' => $history->formattedDate(),
-                'Modified By' => $history->lastModifiedUser() ?? '<unknown>',
-            ];
-        })->toArray();
-
-        table(
-            ['Version', 'Value', 'Type', 'Modified Date', 'Modified By'],
-            $rows
-        );
-
-        return true;
-    }
-
-    protected function displayJson($history): bool
-    {
-        $this->line($history->toJson(JSON_PRETTY_PRINT));
-
-        return true;
+        return [
+            'version' => $version->id,
+            'changed_at' => $version->changedAt?->format(DATE_ATOM),
+            'changed_by' => $version->changedBy,
+            'deleted' => $version->deleted,
+        ] + ($this->revealing() || $this->isPlain($key) ? ['value' => $version->value] : []);
     }
 }

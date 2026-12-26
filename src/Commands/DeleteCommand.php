@@ -1,59 +1,58 @@
 <?php
 
+declare(strict_types=1);
+
 namespace STS\Keep\Commands;
 
-use function Laravel\Prompts\confirm;
-use function Laravel\Prompts\table;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Input\InputOption;
 
-class DeleteCommand extends BaseCommand
+#[AsCommand('delete', 'Delete a value')]
+final class DeleteCommand extends Command
 {
-    public $signature = 'delete 
-        {key? : The secret key}
-        {--force : Skip confirmation prompt} 
-        {--vault= : The vault to use}
-        {--env= : The environment to use}';
-
-    public $description = 'Delete an environment secret from a specified vault';
-
-    public function process()
+    protected function configure(): void
     {
-        $key = $this->key();
-        $context = $this->vaultContext();
-        $vault = $context->createVault();
+        $this->addKeyArgument('The key to delete')
+            ->addEnvironmentOption()
+            ->addYesOption()
+            ->addOption('everywhere', null, InputOption::VALUE_NONE, 'Delete it from every environment and from keep.json');
+    }
 
-        // Get the secret first to verify it exists
-        $secret = $vault->get($key);
+    protected function handle(): int
+    {
+        $key = (string) $this->input->getArgument('key');
 
-        // Show secret details
-        $this->newLine();
-        $this->line('Secret to be deleted:');
-        table(['Key', 'Environment', 'Vault'], [
-            [$secret->key(), $context->env, $context->vault],
-        ]);
-
-        // Confirmation prompt (unless --force is used)
-        if (! $this->option('force')) {
-            $confirmed = confirm(
-                label: 'Are you sure you want to permanently delete this secret?',
-                default: false,
-                hint: 'This action cannot be undone'
-            );
-
-            if (! $confirmed) {
-                $this->neutral('Secret deletion cancelled.');
-
-                return self::SUCCESS;
-            }
+        if ($this->input->getOption('everywhere')) {
+            return $this->deleteEverywhere($key);
         }
 
-        // Delete the secret
-        $vault->delete($key);
+        $environment = $this->environment();
 
-        $this->newLine();
-        $this->success(sprintf('Secret [<secret-name>%s</secret-name>] has been permanently deleted from <context>%s:%s</context>.',
-            $key,
-            $context->vault,
-            $context->env
-        ));
+        $this->note($environment->deleteWarning());
+        $this->confirmProtected($environment, "delete [{$key}]");
+
+        $environment->delete($key);
+
+        $this->note("Deleted [{$key}] from [{$environment->name()}].");
+
+        return self::SUCCESS;
+    }
+
+    private function deleteEverywhere(string $key): int
+    {
+        $this->note($this->keep->environments()[0]->deleteWarning());
+        $this->confirmByTyping($key, "This deletes [{$key}] from every environment", 'continue');
+
+        $locked = $this->keep->deleteEverywhere($key);
+
+        if ($locked !== []) {
+            $this->fail("You can't open [".implode('], [', $locked)."], so [{$key}] may still be there. It's gone from the rest, and keep.json still lists it.");
+
+            return self::FAILURE;
+        }
+
+        $this->note("Deleted [{$key}] everywhere. Commit the change to keep.json.");
+
+        return self::SUCCESS;
     }
 }

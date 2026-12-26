@@ -1,171 +1,75 @@
 <?php
 
+declare(strict_types=1);
+
 namespace STS\Keep\Commands;
 
-use Illuminate\Filesystem\Filesystem;
-use STS\Keep\Commands\Concerns\GathersInput;
-use STS\Keep\Commands\Concerns\ResolvesTemplates;
-use STS\Keep\Data\Collections\SecretCollection;
-use STS\Keep\Data\Template;
-use STS\Keep\Exceptions\ProcessExecutionException;
-use STS\Keep\Facades\Keep;
-use STS\Keep\Services\ProcessRunner;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Input\InputArgument;
+use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Process\Exception\ProcessSignaledException;
+use Symfony\Component\Process\Process;
 
-use function Laravel\Prompts\error;
-use function Laravel\Prompts\info;
-use function Laravel\Prompts\note;
-
-class RunCommand extends BaseCommand
+#[AsCommand('run', 'Run a program with the values set, for example keep run --env=local -- php artisan serve')]
+final class RunCommand extends Command
 {
-    use GathersInput, ResolvesTemplates;
-    
-    protected $signature = 'run 
-        {cmd?* : Command and arguments to run}
-        {--vault= : Specific vault to use}
-        {--env= : Environment to use (required)}
-        {--template= : Template file path, or auto-discover {env}.env if no path given}
-        {--only= : Only include secrets matching pattern}
-        {--except= : Exclude secrets matching pattern}
-        {--no-inherit : Do not inherit current environment variables}';
-    
-    protected $description = 'Execute a subprocess with secrets injected as environment variables';
-    
-    protected ProcessRunner $processRunner;
-    
-    public function __construct(Filesystem $filesystem)
+    protected function configure(): void
     {
-        parent::__construct($filesystem);
-        
-        $this->processRunner = new ProcessRunner();
+        $this->addEnvironmentOption()
+            ->addArgument('program', InputArgument::REQUIRED | InputArgument::IS_ARRAY, 'The program and its arguments, after --');
     }
-    
-    protected function process(): int
-    {
-        $commandArgs = $this->argument('cmd');
 
-        if (empty($commandArgs)) {
-            error('No command specified to run');
-            note('Usage: keep run [options] -- <command> [arguments]');
-            note('Example: keep run --vault=ssm --env=production -- npm start');
-            note('Example: keep run --vault=ssm --env=production -- php artisan serve');
-            return self::FAILURE;
-        }
+    protected function handle(): int
+    {
+        /** @var list<string> $program */
+        $program = $this->input->getArgument('program');
 
-        $command = $commandArgs[0];
-        if (!$this->processRunner->commandExists($command) && !file_exists($command)) {
-            error("Command not found: {$command}");
-            return self::FAILURE;
-        }
-        
-        $env = $this->env();
-        $vault = $this->vaultName();
-        
-        info("🚀 Preparing environment for: " . implode(' ', $commandArgs));
-        
-        try {
-            $environment = $this->buildEnvironment($env, $vault);
-            
-            $inheritCurrent = !$this->option('no-inherit');
-            
-            if (!$inheritCurrent) {
-                note('Running with clean environment (secrets only)');
-            }
-            
-            info("📦 Executing command with injected secrets...\n");
-            
-            $result = $this->processRunner->run(
-                $commandArgs,
-                $environment,
-                getcwd()
-            );
-            
-            foreach ($environment as $key => $value) {
-                unset($environment[$key]);
-            }
-            if (!$result->successful) {
-                error("\n❌ Command failed with exit code: {$result->exitCode}");
-            } else {
-                info("\n✅ Command completed successfully");
-            }
-            
-            return $result->exitCode;
-            
-        } catch (ProcessExecutionException $e) {
-            error('Failed to execute command: ' . $e->getMessage());
-            return self::FAILURE;
-        } catch (\Exception $e) {
-            error('Error: ' . $e->getMessage());
-            return self::FAILURE;
-        }
-    }
-    
-    protected function buildEnvironment(string $env, string $vaultSlug): array
-    {
-        $templateOption = $this->option('template');
-        $inheritCurrent = !$this->option('no-inherit');
-        
-        $hasFilters = $this->option('only') || $this->option('except');
-        
-        if (!$hasFilters && $templateOption !== null) {
-            $templatePath = $templateOption === '' ? null : $templateOption;
-            return $this->buildFromTemplate($templatePath, $env, $vaultSlug, $inheritCurrent);
-        }
-        
-        return $this->buildFromVault($env, $vaultSlug, $inheritCurrent);
-    }
-    
-    protected function buildFromTemplate(?string $templatePath, string $env, string $vaultSlug, bool $inheritCurrent): array
-    {
-        if ($templatePath === null) {
-            $templatePath = $this->resolveTemplateForEnv($env);
-            note("Using template: {$templatePath}");
-        }
-        
-        if (!file_exists($templatePath)) {
-            throw new \InvalidArgumentException("Template file not found: {$templatePath}");
-        }
-        
-        $templateContent = file_get_contents($templatePath);
-        $template = new Template($templateContent);
-        
-        $referencedVaults = $template->allReferencedVaults();
-        
-        $vaults = [];
-        if (empty($referencedVaults)) {
-            $vaults[$vaultSlug] = Keep::vault($vaultSlug, $env);
+        $environment = $this->environment();
+
+        // Values go in through the process environment, which other users can't read. Arguments they can.
+        $process = new Process($program, env: ['KEEP_ENV' => $environment->name()] + $environment->deployableValues(), timeout: null);
+
+        if ($this->interactive() && Process::isTtySupported()) {
+            $process->setTty(true);
         } else {
-            foreach ($referencedVaults as $vaultRef) {
-                $vaults[$vaultRef] = Keep::vault($vaultRef, $env);
-            }
+            $process->setInput($this->inputStream());
         }
-        
-        return $template->toEnvironment($vaults, $inheritCurrent);
+
+        $process->start();
+        $this->forwardSignals($process);
+
+        try {
+            return $process->wait(fn (string $type, string $text) => ($type === Process::ERR ? $this->error : $this->output)
+                ->write($text, false, OutputInterface::OUTPUT_RAW));
+        } catch (ProcessSignaledException) {
+            return 128 + $process->getTermSignal();
+        } finally {
+            $this->forgetSignals();
+        }
     }
-    
-    protected function buildFromVault(string $env, string $vaultSlug, bool $inheritCurrent): array
+
+    /** Inside keep shell, signals have to work normally again afterwards. */
+    private function forgetSignals(): void
     {
-        $vault = Keep::vault($vaultSlug, $env);
-        
-        info("Loading secrets from {$vaultSlug}:{$env}");
-        
-        $secrets = $vault->list();
-        $only = $this->option('only');
-        $except = $this->option('except');
-        
-        if ($only) {
-            $secrets = $secrets->filter(function($secret) use ($only) {
-                return fnmatch($only, $secret->key());
-            });
+        if (function_exists('pcntl_signal')) {
+            array_map(fn (int $signal) => pcntl_signal($signal, SIG_DFL), [SIGTERM, SIGHUP, SIGQUIT, SIGINT]);
         }
-        
-        if ($except) {
-            $secrets = $secrets->filter(function($secret) use ($except) {
-                return !fnmatch($except, $secret->key());
-            });
+    }
+
+    /** Lets a process manager stop the program by stopping Keep. */
+    private function forwardSignals(Process $process): void
+    {
+        if (! function_exists('pcntl_async_signals')) {
+            return;
         }
-        
-        note("Injecting {$secrets->count()} secret(s) as environment variables");
-        
-        return $secrets->toEnvironment($inheritCurrent);
+
+        pcntl_async_signals(true);
+
+        foreach ([SIGTERM, SIGHUP, SIGQUIT] as $signal) {
+            pcntl_signal($signal, fn () => $process->isRunning() && $process->signal($signal));
+        }
+
+        // The terminal sends Ctrl+C to the program as well. Wait for it to finish.
+        pcntl_signal(SIGINT, fn () => $process->isTty() || ! $process->isRunning() || $process->signal(SIGINT));
     }
 }

@@ -1,129 +1,79 @@
 <?php
 
-use STS\Keep\Enums\KeepInstall;
-use STS\Keep\Facades\Keep;
-use STS\Keep\KeepApplication;
-use STS\Keep\Tests\Support\TestVault;
-use Symfony\Component\Console\Tester\CommandTester;
+declare(strict_types=1);
 
-uses()->in('Feature');
-uses()->in('Unit');
+// Keep the tests away from this machine's own logins, keys and settings.
+$unset = [
+    'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'KEEP_ENV', 'LARAVEL_CLOUD_TOKEN',
+    'SOPS_AGE_KEY', 'SOPS_AGE_KEY_FILE', 'SOPS_AGE_KEY_CMD', 'SOPS_AGE_RECIPIENTS',
+];
+array_map(fn (string $name) => setVariable($name, null), $unset);
+setVariable('HOME', temporaryDirectory());
+setVariable('GIT_CONFIG_GLOBAL', '/dev/null');
+setVariable('GIT_CONFIG_NOSYSTEM', '1');
+setVariable('GIT_AUTHOR_NAME', 'Tester');
+setVariable('GIT_AUTHOR_EMAIL', 'tester@example.com');
+setVariable('GIT_COMMITTER_NAME', 'Tester');
+setVariable('GIT_COMMITTER_EMAIL', 'tester@example.com');
 
-// Set environment variable to disable Laravel Prompts interactivity during tests
-putenv('LARAVEL_PROMPTS_INTERACT=0');
-
-/**
- * Helper to create a KeepApplication instance for testing
- */
-function createKeepApp(): KeepApplication
+/** Sets an environment variable for this process and the programs it starts, or removes it. */
+function setVariable(string $name, ?string $value): void
 {
-    return new KeepApplication(KeepInstall::LOCAL);
-}
+    putenv($value === null ? $name : "{$name}={$value}");
 
-/**
- * Helper to run a command and return the CommandTester
- */
-function runCommand(string $commandName, array $input = []): CommandTester
-{
-    $app = createKeepApp();
-
-    // Register TestVault driver for testing to avoid hitting real AWS services
-    Keep::addVaultDriver(TestVault::class);
-
-    // Note: Tests should manage their own TestVault cleanup in beforeEach
-
-    $command = $app->find($commandName);
-    $commandTester = new CommandTester($command);
-
-    // Set non-interactive mode to prevent prompts during testing
-    $input['--no-interaction'] = true;
-
-    $commandTester->execute($input);
-
-    return $commandTester;
-}
-
-/**
- * Helper to create a temporary directory for testing
- */
-function createTempKeepDir(): string
-{
-    $tempDir = sys_get_temp_dir().'/keep-test-'.uniqid();
-    mkdir($tempDir, 0755, true);
-
-    // Change to temp directory for tests
-    chdir($tempDir);
-
-    return $tempDir;
-}
-
-/**
- * Helper to clean up temp directory
- */
-function cleanupTempDir(string $tempDir): void
-{
-    if (is_dir($tempDir)) {
-        exec('rm -rf '.escapeshellarg($tempDir));
+    if ($value === null) {
+        unset($_SERVER[$name], $_ENV[$name]);
+    } else {
+        $_SERVER[$name] = $value;
     }
 }
 
-/**
- * Helper to strip ANSI codes from command output
- */
-function stripAnsi(string $text): string
+/** A new empty folder that is removed when the test run ends. */
+function temporaryDirectory(): string
 {
-    return preg_replace('/\x1b\[[0-9;]*m/', '', $text);
-}
+    $path = sys_get_temp_dir().'/keep-'.bin2hex(random_bytes(6));
+    mkdir($path, 0700);
 
-/**
- * Helper to set up KeepManager for unit tests
- */
-function setupKeepManager(array $settingsOverride = [], array $vaults = []): \STS\Keep\KeepManager
-{
-    // Default test settings
-    $defaultSettings = [
-        'app_name' => 'test-app',
-        'namespace' => 'test-app',
-        'default_vault' => 'test',
-        'envs' => ['testing', 'production'],
-    ];
+    register_shutdown_function(function () use ($path) {
+        $items = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST,
+        );
 
-    // Default test vault
-    $defaultVaults = [
-        'test' => [
-            'slug' => 'test',
-            'driver' => 'test',
-            'name' => 'Test Vault',
-            'namespace' => 'test-app',
-        ],
-    ];
-
-    $settingsData = array_merge($defaultSettings, $settingsOverride);
-    $vaultsData = array_merge($defaultVaults, $vaults);
-
-    // Create Settings object instead of using array
-    $settings = \STS\Keep\Data\Settings::fromArray($settingsData);
-
-    // Convert vault arrays to VaultConfig objects and create VaultConfigCollection
-    $vaultConfigs = [];
-    foreach ($vaultsData as $name => $config) {
-        // Ensure slug is set if not provided
-        if (! isset($config['slug'])) {
-            $config['slug'] = $name;
+        foreach ($items as $item) {
+            $item->isDir() && ! $item->isLink() ? rmdir($item->getPathname()) : unlink($item->getPathname());
         }
-        $vaultConfigs[$name] = \STS\Keep\Data\VaultConfig::fromArray($config);
-    }
-    $vaultsCollection = new \STS\Keep\Data\Collections\VaultConfigCollection($vaultConfigs);
 
-    // Create KeepManager with Settings object and VaultConfigCollection
-    $manager = new \STS\Keep\KeepManager($settings, $vaultsCollection);
+        rmdir($path);
+    });
 
-    // Bind to container first
-    \STS\Keep\KeepContainer::getInstance()->singleton(\STS\Keep\KeepManager::class, fn () => $manager);
+    return (string) realpath($path);
+}
 
-    // Register TestVault driver and clear storage for isolation
-    Keep::addVaultDriver(TestVault::class);
-    TestVault::clearAll();
+/** @param array<string, mixed> $overrides */
+function projectData(array $overrides = []): array
+{
+    return array_replace([
+        'app' => 'acme',
+        'store' => 'aws-ssm',
+        'region' => 'us-east-1',
+        'account' => '123456789012',
+        'environments' => [
+            'local' => (object) [],
+            'staging' => (object) [],
+            'production' => ['protected' => true, 'deployable' => false],
+            'production-us' => ['extends' => 'production'],
+            'production-ca' => ['extends' => 'production', 'region' => 'ca-central-1'],
+        ],
+        'keys' => (object) [],
+    ], $overrides);
+}
 
-    return $manager;
+/** @param array<string, mixed> $overrides */
+function projectDirectory(array $overrides = []): string
+{
+    $directory = temporaryDirectory();
+    file_put_contents($directory.'/keep.json', json_encode(projectData($overrides), JSON_PRETTY_PRINT));
+
+    return $directory;
 }

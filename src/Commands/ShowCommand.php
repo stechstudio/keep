@@ -1,46 +1,60 @@
 <?php
 
+declare(strict_types=1);
+
 namespace STS\Keep\Commands;
 
-use function Laravel\Prompts\table;
+use STS\Keep\Value;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Input\InputOption;
 
-class ShowCommand extends BaseCommand
+#[AsCommand('show', 'Show every key in an environment and where its value comes from')]
+final class ShowCommand extends Command
 {
-    public $signature = 'show 
-        {--format=table : table|json|env} 
-        {--unmask : Show full secret values instead of masked values} 
-        {--only= : Only include keys matching this pattern (e.g. DB_*)} 
-        {--except= : Exclude keys matching this pattern (e.g. MAIL_*)}
-        {--vault= : The vault to use}
-        {--env= : The environment to use}';
-
-    public $description = 'Show all secrets from a vault and environment';
-
-    public function process()
+    protected function configure(): void
     {
-        $format = $this->option('format');
+        $this->addEnvironmentOption()
+            ->addRevealOption()
+            ->addYesOption()
+            ->addOption('json', null, InputOption::VALUE_NONE, 'Print JSON');
+    }
 
-        if (! in_array($format, ['table', 'env', 'json'])) {
-            $this->error('Invalid format option. Supported formats are: table, json, env.');
+    protected function handle(): int
+    {
+        $environment = $this->environment();
 
-            return self::FAILURE;
+        if ($this->revealing()) {
+            $this->confirmProtected($environment, 'reveal its values');
         }
 
-        $context = $this->vaultContext();
-        $secrets = $context->createVault()->list()->filterByPatterns(
-            only: $this->option('only'),
-            except: $this->option('except')
-        );
+        $values = $environment->values();
 
-        if (! $this->option('unmask')) {
-            $secrets = $secrets->map->withMaskedValue();
+        if ($this->input->getOption('json')) {
+            $this->json((object) array_map($this->describe(...), $values));
+
+            return self::SUCCESS;
         }
 
-        match ($format) {
-            'table' => table(['Key', 'Value', 'Revision'], $secrets->map->forTable()),
-            'env' => $this->line($secrets->toEnvString()),
-            'json' => $this->line($secrets->map->only(['key', 'value', 'revision'])->toJson(JSON_PRETTY_PRINT)),
-            default => null,
-        };
+        if ($values === []) {
+            $this->note("[{$environment->name()}] has no values yet.");
+
+            return self::SUCCESS;
+        }
+
+        $this->table(['Key', 'Value', 'From'], array_values(array_map(
+            fn (Value $value) => [$value->key, $this->display($value->key, $value->value), $value->from],
+            $values,
+        )));
+
+        return self::SUCCESS;
+    }
+
+    /** @return array{from: string, plain: bool, value?: string} */
+    private function describe(Value $value): array
+    {
+        $plain = $this->isPlain($value->key);
+
+        return ['from' => $value->from, 'plain' => $plain]
+            + ($plain || $this->revealing() ? ['value' => $value->value] : []);
     }
 }

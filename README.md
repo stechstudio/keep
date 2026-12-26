@@ -4,104 +4,87 @@
 [![Software License](https://img.shields.io/badge/license-MIT-brightgreen.svg?style=flat-square)](LICENSE.md)
 [![Tests](https://img.shields.io/github/actions/workflow/status/stechstudio/keep/tests.yml?branch=main&style=flat-square)](https://github.com/stechstudio/keep/actions/workflows/tests.yml)
 
-**Keep** is your toolkit for secure, collaborative management of application secrets across environments and teams.
+Keep holds your app's secrets in one place and delivers them with each deploy.
 
-## Key Features
+- **Set a secret once.** Every server that needs it has it after the next deploy.
+- **Never deploy without one.** If a secret is missing, the deploy stops and names it.
+- **Decide who opens what.** AWS or SOPS enforces access to each environment, not Keep.
+- **Work the way you like.** Use the command line, an interactive shell, or a web page that runs only on your computer.
 
-- **🔐 Multi-Vault Support** - AWS SSM Parameter Store and AWS Secrets Manager
-- **🖥️ Web UI** - Local browser-based interface for visual secret management
-- **🚀 Interactive Shell** - Context-aware shell with tab completion for rapid secret management
-- **🌍 Environment Isolation** - Separate secrets by environment (local, staging, production)
-- **📝 Template Management** - Create, validate, and process templates with placeholders
-- **🔄 Bulk Operations** - Import, export, copy, and diff secrets across environments
-- **🤝 Team Collaboration** - Share secret management with proper access controls
-- **⚙️ CI/CD Ready** - Export secrets for deployment pipelines
-- **🚀 Runtime Injection** - Execute processes with injected secrets (no disk writes)
-
-## Quick Example
-
-```bash
-# Install
-composer require stechstudio/keep
-
-# Initialize
-./vendor/bin/keep init
-
-# Interactive shell - the fastest way to work
-./vendor/bin/keep shell
-
-# Set a secret
-./vendor/bin/keep set DB_PASSWORD "secret" --env=production
-
-# Export to .env
-./vendor/bin/keep export --env=production --file=.env
-
-# Create template from existing secrets
-./vendor/bin/keep template:add --env=production
-
-# Use template with placeholders to generate .env file
-./vendor/bin/keep export --env=production --template=env/production.env --file=.env
-
-# Runtime injection - execute with secrets, no .env file created
-./vendor/bin/keep run --vault=ssm --env=production -- npm start
+```console
+$ keep status
++---------------+-------+------------+---------------+---------------+
+| Key           | local | production | production-us | production-ca |
++---------------+-------+------------+---------------+---------------+
+| APP_KEY       | set   | set        | inherited     | inherited     |
+| DB_PASSWORD   | set   | -          | set           | set           |
+| STRIPE_SECRET | set   | -          | missing       | missing       |
++---------------+-------+------------+---------------+---------------+
 ```
 
-## Interactive Shell
+Keep works in any PHP 8.3+ project and is tested with Laravel 12 and 13. It stores secrets in AWS Parameter Store, AWS Secrets Manager, or encrypted files in git (with [SOPS](https://getsops.io)).
 
-The Keep shell provides a context-aware environment for managing secrets:
+## Install
 
-```bash
-$ ./vendor/bin/keep shell
-Welcome to Keep Shell v1.0.0
-
-ssm:local> use production
-Switched to: ssm:production
-
-ssm:production> set API_KEY
-Value: ********
-
-ssm:production> copy API_KEY staging
-✓ Copied API_KEY to staging
-
-ssm:production> diff staging production
-│ Key     │ staging │ production │ Status │
-├─────────┼─────────┼────────────┼────────┤
-│ API_KEY │ abc...  │ abc...     │ ✓      │
+```sh
+composer require "stechstudio/keep:^1.0@beta" aws/aws-sdk-php
+vendor/bin/keep init
 ```
 
-## Web UI
+Then follow the [quick start](docs/guide/index.md). For encrypted files in git, leave out `aws/aws-sdk-php` and follow [this page](docs/guide/sops.md).
 
-Keep includes a modern web interface for visual secret management:
+## See everything
 
-```bash
-# Start the web server
-./vendor/bin/keep server
+`vendor/bin/keep ui` opens a page on your computer:
 
-# Custom port (default: 4000)
-./vendor/bin/keep server --port=8080
+![A table of keys by environment. Some are set, some come from the production environment, and two are missing.](docs/public/ui.png)
 
-# Don't auto-open browser
-./vendor/bin/keep server --no-browser
+## Deploy
+
+Add two lines to your deploy script, before the new release goes live:
+
+```sh
+vendor/bin/keep export --env=production --to=.env
+(umask 077 && php artisan config:cache)
 ```
 
-The Web UI provides:
-- **Visual secret management** with search and filtering
-- **Diff matrix view** comparing secrets across environments/vaults
-- **Export functionality** with live preview
-- **Import wizard** for .env files with conflict resolution
-- **Settings management** for vaults and environments
-- **Real-time validation** and error handling
+On Laravel Cloud, run `vendor/bin/keep push --env=production` before you deploy.
 
-## Documentation
+## Guide
 
-📚 **Full documentation available at [https://stechstudio.github.io/keep/](https://stechstudio.github.io/keep/)**
+- [Quick start](docs/guide/index.md)
+- [Access on AWS](docs/guide/access.md): who can open each environment
+- [Encrypted files in git](docs/guide/sops.md)
+- [Deploying](docs/guide/deploying.md)
+- [Laravel Cloud](docs/guide/laravel-cloud.md)
+- [Web UI and shell](docs/guide/ui.md)
+- [The project file](docs/guide/project-file.md)
+- [Commands](docs/guide/commands.md)
 
-- [Installation & Configuration](https://stechstudio.github.io/keep/guide/installation)
-- [Interactive Shell Guide](https://stechstudio.github.io/keep/guide/shell)
-- [Deployment & Runtime](https://stechstudio.github.io/keep/guide/deployment/)
-- [AWS Authentication](https://stechstudio.github.io/keep/guide/aws-authentication)
-- [CLI Reference](https://stechstudio.github.io/keep/guide/cli/reference)
+## Status
+
+Version 1.0 is a rewrite and is still in beta. It can't read settings or secrets saved by 1.0.0-beta.8 or earlier.
+
+The tests use a local stand-in for AWS and a copy of Laravel Cloud's API. Neither has been tried against the real service yet.
+
+## Contributing
+
+```sh
+composer install
+composer test
+composer analyse
+composer format
+```
+
+The AWS tests need a local stand-in for AWS, and the SOPS tests need `sops` and `age`. Without them, those tests are skipped:
+
+```sh
+uvx --from 'moto[server]' moto_server -p 5055
+KEEP_AWS_ENDPOINT=http://127.0.0.1:5055 composer test
+KEEP_AWS_ENDPOINT=http://127.0.0.1:5055 tests/install.sh 13 aws-ssm
+tests/install.sh 13 sops
+```
 
 ## License
 
-The MIT License (MIT). Please see [License File](LICENSE.md) for more information.
+MIT. See [LICENSE.md](LICENSE.md).

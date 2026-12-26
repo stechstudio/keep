@@ -4,49 +4,79 @@ on:
   push:
     branches: [ main ]
   pull_request:
-    branches: [ main ]
+
+permissions:
+  contents: read
+
+env:
+  KEEP_AWS_ENDPOINT: http://127.0.0.1:5055
 
 jobs:
   test:
+    name: PHP ${{ matrix.php }}, ${{ matrix.dependencies }} dependencies
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
-        php: [ 8.3, 8.4 ]
-        laravel: [ 12.* ]
-        stability: [ prefer-lowest, prefer-stable ]
-        include:
-          - laravel: 12.*
-            testbench: ^10.0.0
-
-    name: P${{ matrix.php }} - L${{ matrix.laravel }} - ${{ matrix.stability }}
-
+        php: [ '8.3', '8.4', '8.5' ]
+        dependencies: [ lowest, highest ]
+    services:
+      # A local stand-in for AWS. The tests never talk to AWS itself.
+      moto:
+        image: motoserver/moto:5.2.7
+        ports: [ '5055:5000' ]
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv, imagick
+          extensions: mbstring, pcntl
           coverage: none
-
-      - name: Setup problem matchers
+      - run: composer update --prefer-stable --no-interaction --no-progress ${{ matrix.dependencies == 'lowest' && '--prefer-lowest' || '' }}
+      - name: Install sops and age
         run: |
-          echo "::add-matcher::${{ runner.tool_cache }}/php.json"
-          echo "::add-matcher::${{ runner.tool_cache }}/phpunit.json"
+          sudo apt-get update && sudo apt-get install --yes age
+          bin/keep sops:install
+          sudo cp ~/.local/share/keep/sops-* /usr/local/bin/sops
+      - run: vendor/bin/pest --ci
 
-      - name: Install dependencies
-        run: |
-          composer require "laravel/framework:${{ matrix.laravel }}" "orchestra/testbench:${{ matrix.testbench }}" --no-interaction --no-update
-          composer update --${{ matrix.stability }} --prefer-dist --no-interaction
+  install:
+    name: Laravel ${{ matrix.laravel }} with ${{ matrix.store }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        laravel: [ '12', '13' ]
+        store: [ aws-ssm, aws-secrets-manager, sops ]
+    services:
+      moto:
+        image: motoserver/moto:5.2.7
+        ports: [ '5055:5000' ]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+      - if: matrix.store == 'sops'
+        run: sudo apt-get update && sudo apt-get install --yes age
+      - run: tests/install.sh ${{ matrix.laravel }} ${{ matrix.store }}
 
-      - name: List Installed Dependencies
-        run: composer show -D
-
-      - name: Show Pest Version
-        run: ./vendor/bin/pest --version
-
-      - name: Execute tests
-        run: ./vendor/bin/pest --ci
+  style:
+    name: Code style, types and docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: composer update --no-interaction --no-progress
+      - run: vendor/bin/pint --test
+      - run: vendor/bin/phpstan analyse --no-progress
+      - run: npm ci
+      - run: npm run docs:build
