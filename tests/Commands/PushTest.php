@@ -32,8 +32,8 @@ describe('sending', function () {
             ->and($this->cloud->variables())->toBe(['SAME' => 'same', 'CHANGED' => 'new-value', 'BY_HAND' => 'theirs', 'ADDED' => "two\nlines"])
             ->and($this->cloud->changesSent())->toHaveCount(1)
             ->and($this->cloud->changesSent()[0]['body'])->toBe(['method' => 'set', 'variables' => [
-                ['key' => 'ADDED', 'value' => "two\nlines"],
                 ['key' => 'CHANGED', 'value' => 'new-value'],
+                ['key' => 'ADDED', 'value' => "two\nlines"],
             ]])
             ->and($this->console->out)->toBe("Add ADDED\nChange CHANGED\n")
             ->and($this->console->err)->toContain('BY_HAND')->toContain('--prune')->toContain('Deploy');
@@ -64,6 +64,25 @@ describe('sending', function () {
             ->and($this->console->out)->toBe('')
             ->and($this->console->err)->toContain('already')
             ->and($this->cloud->changesSent())->toHaveCount(1);
+    });
+
+    it('never needs more room halfway than before or after', function () {
+        $has = ['SHRINKS' => str_repeat('x', 14_000)];
+        $this->cloud->change(['variables' => ['app-2-production' => $has]]);
+        $this->store->set('SHRINKS', 'x');
+
+        for ($i = 1000; $i < 2100; $i++) {
+            $this->store->set("KEY_{$i}", 'value');
+        }
+
+        expect($this->console->run('push --env=production --yes'))->toBe(0)
+            ->and($this->cloud->changesSent())->toHaveCount(2);
+
+        foreach ($this->cloud->changesSent() as $change) {
+            $has = array_column($change['body']['variables'], 'value', 'key') + $has;
+
+            expect(strlen(implode('', array_keys($has)).implode('', $has)) + count($has))->toBeLessThan(25_000);
+        }
     });
 
     it('sends blank values', function () {
@@ -256,7 +275,7 @@ describe('checking', function () {
 
     it('names the keys Cloud refuses, without its message', function () {
         $this->cloud->answer('POST /api/environments/app-2-production/variables', 422, [
-            'message' => 'new-value is bad', 'errors' => ['variables.1.value' => ['new-value is bad']],
+            'message' => 'new-value is bad', 'errors' => ['variables.0.value' => ['new-value is bad']],
         ]);
 
         expect($this->console->run('push --env=production --yes'))->toBe(1)

@@ -131,7 +131,7 @@ export async function openCell(project, key, environment, refresh) {
   }
 }
 
-function showCell(project, key, environment, refresh, { state, was, held, versions, delete_warning: warning }) {
+function showCell(project, key, environment, refresh, { state, was, plain, held, versions, delete_warning: warning }) {
   const { name } = environment;
   const about = { key: key.name, environment: name };
   const hasValue = state === 'set' || state === 'inherited';
@@ -153,7 +153,7 @@ function showCell(project, key, environment, refresh, { state, was, held, versio
     problem,
     protection,
     saving: true,
-    changed: h('button', { type: 'button', class: 'button small', onclick: () => attempt(() => compare(work, anyway)) }, 'Show what changed'),
+    offers: { changed: h('button', { type: 'button', class: 'button small', onclick: () => attempt(() => compare(work, anyway)) }, 'Show what changed') },
   });
 
   const form = h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); change(save, 'Save mine instead'); } },
@@ -165,6 +165,7 @@ function showCell(project, key, environment, refresh, { state, was, held, versio
       editor.element,
       state === 'inherited' && h('p', { class: 'quiet' }, `This comes from ${environment.parent}. Save a value here to give ${name} its own.`),
       state === 'locked' && h('p', { class: 'quiet' }, `${environment.parent} is locked, so Keep can't tell whether this key has a value there. Save one here to give ${name} its own.`),
+      plain && h('p', { class: 'quiet' }, "This isn't a secret, so commands show it without being asked."),
       usedBy(project, key, environment)),
     problem.element,
     conflict,
@@ -173,7 +174,7 @@ function showCell(project, key, environment, refresh, { state, was, held, versio
   const sheet = open(key.name, h('span', {}, `In ${name}`), form, history, remove);
 
   unsaved = editor.changed;
-  protection.input ? protection.input.focus() : editor.input.focus();
+  (environment.protected ? protection.input : editor.input).focus();
   showHistory();
   showRemove();
 
@@ -181,7 +182,9 @@ function showCell(project, key, environment, refresh, { state, was, held, versio
   async function compare(work, anyway) {
     // In this order, a save in between shows up as another change.
     const now = await ask('open', about);
-    const found = now.state === 'set' || now.state === 'inherited';
+    const shown = now.plain && !plain;
+    const moved = now.was !== was || !shown;
+    const found = moved && (now.state === 'set' || now.state === 'inherited');
     const theirs = found ? (await ask('reveal', { ...about, ...protection.fields() })).value : null;
     const says = {
       set: 'The value is now:',
@@ -189,16 +192,16 @@ function showCell(project, key, environment, refresh, { state, was, held, versio
       locked: `${environment.parent} is locked now, so Keep can't tell whether this key has a value there.`,
       none: 'There is no value any more.',
     }[now.state];
-    const keep = h('button', { type: 'button', class: 'button small', onclick: () => run(() => reopen(sheet, refresh, key.name, (project, key) => openCell(project, key, project.environments.find((now) => now.name === name) ?? environment, refresh)), { sheet, problem, saving: true }) }, now.state === 'locked' ? "Don't save mine" : 'Keep theirs');
+    const keep = h('button', { type: 'button', class: 'button small', onclick: () => run(() => reopen(sheet, refresh, key.name, (project, key) => openCell(project, key, project.environments.find((now) => now.name === name) ?? environment, refresh)), { sheet, problem, saving: true }) }, !moved || now.state === 'locked' ? "Don't save mine" : 'Keep theirs');
 
     conflict.replaceChildren(h('div', { class: 'field', role: 'group', 'aria-labelledby': 'theirs' },
-      h('p', { id: 'theirs' }, says),
+      h('p', { id: 'theirs' }, [moved && says, shown && "This key isn't a secret any more, so commands will show what you save."].filter(Boolean).join(' ')),
       found && valueBox(theirs),
       h('div', { class: 'actions' }, keep, h('button', {
         type: 'button',
         class: 'button small danger',
         onclick: () => {
-          was = now.was;
+          ({ was, plain } = now);
           conflict.replaceChildren();
           saveButton.hidden = false;
           change(work, anyway);
@@ -230,16 +233,25 @@ function showCell(project, key, environment, refresh, { state, was, held, versio
   }
 
   async function save() {
-    const answer = await ask('set', { ...about, ...editor.fields(), ...protection.fields(), was });
+    const answer = await ask('set', { ...about, ...editor.fields(), ...protection.fields(), was, plain });
     finish(`Saved ${key.name} in ${name}.`, answer);
   }
 
-  async function restore(version) {
-    const answer = await ask('restore', { ...about, ...protection.fields(), version, was });
+  /** Restoring and deleting close the panel, so they would lose it. */
+  function ensureNothingTyped() {
+    if (editor.changed()) {
+      throw new Error('Save or clear what you typed first, because this would lose it.');
+    }
+  }
+
+  async function restore({ id: version, mark }) {
+    ensureNothingTyped();
+    const answer = await ask('restore', { ...about, ...protection.fields(), version, mark, was, plain });
     finish(`Restored ${key.name} in ${name}.`, answer);
   }
 
   async function erase() {
+    ensureNothingTyped();
     const answer = await ask('delete', { ...about, ...protection.fields(), was });
     finish(`Deleted ${key.name} from ${name}.`, answer);
   }
@@ -298,7 +310,7 @@ function showCell(project, key, environment, refresh, { state, was, held, versio
           h('p', {}, version.changed_at ? when(version.changed_at) : `Version ${version.id}`, current && h('span', { class: 'quiet' }, ' (current)')),
           version.changed_by && h('p', { class: 'quiet' }, version.changed_by)),
         version.readable
-          ? !current && h('div', { class: 'actions' }, show, h('button', { type: 'button', class: 'button small', 'aria-label': `Restore version ${version.id}`, onclick: () => change(() => restore(version.id), 'Restore it anyway') }, 'Restore'))
+          ? !current && h('div', { class: 'actions' }, show, h('button', { type: 'button', class: 'button small', 'aria-label': `Restore version ${version.id}`, onclick: () => change(() => restore(version), 'Restore it anyway') }, 'Restore'))
           : h('p', { class: 'quiet' }, "Can't open")),
       value);
   }
@@ -330,7 +342,7 @@ export function openNew(project, chosen, refresh) {
   picker.value = project.environments.find((environment) => environment.name === chosen && !environment.locked)?.name
     ?? project.environments.find((environment) => !environment.locked)?.name ?? '';
 
-  const sheet = open('Add a key', null, h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(save, { sheet, problem, protection, saving: true }); } },
+  const sheet = open('Add a key', null, h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); add('none'); } },
     h('div', { class: 'field' }, h('label', { for: 'name' }, 'Name'), name),
     h('div', { class: 'field' }, h('label', { for: 'environment' }, 'Environment'), h('div', { class: 'picker always' }, picker, icon('chevron-down'))),
     guarded,
@@ -346,10 +358,16 @@ export function openNew(project, chosen, refresh) {
 
   function guard() {
     protection = protectedField(project.environments.find((environment) => environment.name === picker.value) ?? { protected: false }, 'add a key to it');
-    guarded.replaceChildren(...(protection.input ? [protection.element] : []));
+    guarded.replaceChildren(protection.element);
   }
 
-  async function save() {
+  function add(was) {
+    const anyway = h('button', { type: 'button', class: 'button small danger', onclick: () => add('locked') }, 'Add it anyway');
+
+    run(() => save(was), { sheet, problem, protection, offers: { locked: anyway }, saving: true });
+  }
+
+  async function save(was) {
     const key = name.value.trim();
 
     if (project.keys.some((existing) => existing.name === key)) {
@@ -361,7 +379,7 @@ export function openNew(project, chosen, refresh) {
       environment: picker.value,
       ...editor.fields(),
       ...protection.fields(),
-      was: 'none',
+      was,
       rule: { plain: plain.input.checked, optional: optional.input.checked, only: [] },
     }).catch((refusal) => {
       // Someone else added it, so bring it into the table.
@@ -385,19 +403,19 @@ export function openKey(project, key, refresh) {
   const typed = h('input', { type: 'text', id: 'everywhere', name: 'everywhere', class: 'mono', autocomplete: 'off', spellcheck: 'false' });
   const forgetProblem = problemBox();
   const remove = h('div', { class: 'part' });
-  const start = h('button', { type: 'button', class: 'button small with-icon danger', onclick: () => { remove.replaceChildren(sure); typed.focus(); } }, icon('trash'), 'Delete it everywhere');
-  const sure = h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(forget, { sheet, problem: forgetProblem, saving: true }); } },
+  const start = h('button', { type: 'button', class: 'button small with-icon danger', onclick: () => run(confirm, { sheet, problem: forgetProblem }) }, icon('trash'), 'Delete it everywhere');
+  const sure = h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(forget, { sheet, problem: forgetProblem, offers: { changed: again('Start again') }, saving: true }); } },
     h('div', { class: 'field' },
       h('label', { for: 'everywhere' }, `This deletes ${key.name} from every environment and from keep.json. Type its name to continue.`),
       typed),
-    forgetProblem.element,
     h('div', { class: 'actions' },
       h('button', { type: 'submit', class: 'button small danger' }, 'Delete it everywhere'),
       h('button', { type: 'button', class: 'button small', onclick: () => remove.replaceChildren(start) }, 'Keep it')));
 
-  const changed = h('button', { type: 'button', class: 'button small', onclick: () => run(() => reopen(sheet, refresh, key.name, (project, key) => openKey(project, key, refresh)), { sheet, problem, saving: true }) }, 'Show the new settings');
+  const again = (label) => h('button', { type: 'button', class: 'button small', onclick: () => run(() => reopen(sheet, refresh, key.name, (project, key) => openKey(project, key, refresh)), { sheet, problem, saving: true }) }, label);
+  let holders;
   const sheet = open(key.name, key.listed ? 'In every environment' : "keep.json doesn't list this key. Save to add it.",
-    h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(save, { sheet, problem, changed, saving: true }); } },
+    h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); run(save, { sheet, problem, offers: { changed: again('Show the new settings') }, saving: true }); } },
       plain.element,
       optional.element,
       h('fieldset', {},
@@ -406,8 +424,16 @@ export function openKey(project, key, refresh) {
         only.map((box) => box.element)),
       problem.element,
       h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'button primary' }, 'Save'))),
-    remove);
+    remove,
+    forgetProblem.element);
   remove.replaceChildren(start);
+
+  /** Remembers what there is to delete, so that nothing newer gets deleted too. */
+  async function confirm() {
+    holders = (await ask('holders', { key: key.name })).was;
+    remove.replaceChildren(sure);
+    typed.focus();
+  }
 
   async function save() {
     const answer = await ask('rule', {
@@ -424,7 +450,7 @@ export function openKey(project, key, refresh) {
   }
 
   async function forget() {
-    const answer = await ask('forget', { key: key.name, confirm: typed.value });
+    const answer = await ask('forget', { key: key.name, confirm: typed.value, was: holders });
 
     close();
     announce(project, answer.locked.length === 0
@@ -437,10 +463,10 @@ export function openKey(project, key, refresh) {
 /**
  * Does one thing at a time in a sheet, and shows why if it doesn't work.
  *
- * @param saving   nothing in the sheet can change until there is an answer
- * @param changed  a button to offer if someone else made a change first
+ * @param saving  nothing in the sheet can change until there is an answer
+ * @param offers  a button for each reason it can be refused for that has a next step
  */
-async function run(work, { sheet, problem, protection = null, changed = null, saving = false }) {
+async function run(work, { sheet, problem, protection = null, offers = {}, saving = false }) {
   const focused = document.activeElement;
   const earlier = busy.get(sheet);
 
@@ -451,7 +477,22 @@ async function run(work, { sheet, problem, protection = null, changed = null, sa
     }
 
     sheet.inert = true;
+  }
+
+  if (saving) {
+    // Closing without saving isn't a choice any more.
+    dialog.querySelector('.leaving')?.remove();
+  }
+
+  if (earlier) {
     await earlier;
+
+    // Browsers can close a panel without asking.
+    if (!sheet.isConnected) {
+      toast('The panel closed before Keep could start. Nothing was changed.', { stay: true, failed: true });
+
+      return;
+    }
   }
 
   let refusal = null;
@@ -482,12 +523,12 @@ async function run(work, { sheet, problem, protection = null, changed = null, sa
     return;
   }
 
-  problem.show(refusal.message, refusal.reason === 'changed' ? changed : null);
+  problem.show(refusal.message, offers[refusal.reason]);
 
-  if (saving) {
-    (refusal.reason === 'confirm' && protection?.input ? protection.input : focused).focus();
-  } else if (refusal.reason === 'confirm') {
-    protection?.input?.focus();
+  if (refusal.reason === 'confirm' && protection) {
+    protection.ask();
+  } else if (saving) {
+    focused.focus();
   }
 }
 
@@ -517,18 +558,22 @@ function problemBox() {
   };
 }
 
-/** Asks for the name of a protected environment. The server checks it. */
+/** Asks for the name of a protected environment. The server checks it, and may ask after someone just protected it. */
 function protectedField(environment, action = '') {
-  if (!environment.protected) {
-    return { element: null, input: null, fields: () => ({}) };
-  }
-
   const input = h('input', { type: 'text', id: 'confirm', name: 'confirm', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
-  const element = h('div', { class: 'field guard' },
+  const element = h('div', { class: 'field guard', hidden: !environment.protected },
     h('label', { for: 'confirm' }, icon('shield-check'), h('span', {}, `${environment.name} is protected. Type its name to ${action}.`)),
     input);
 
-  return { element, input, fields: () => ({ confirm: input.value.trim() }) };
+  return {
+    element,
+    input,
+    ask() {
+      element.hidden = false;
+      input.focus();
+    },
+    fields: () => ({ confirm: input.value.trim() }),
+  };
 }
 
 /** Other environments that take this value from here. */

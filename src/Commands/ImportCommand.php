@@ -44,25 +44,44 @@ final class ImportCommand extends Command
             $this->confirmProtected($environment, "import [{$path}]");
         }
 
-        $plan = ImportPlan::make($file, $environment->values(), $environment->name(), (bool) $this->input->getOption('overwrite'));
-
-        if ($this->input->getOption('keep-blank')) {
-            $plan = $plan->keepBlank($plan->blank);
-        } elseif ($plan->blank !== [] && ! $dryRun && $this->interactive()) {
-            $plan = $plan->keepBlank(array_map(strval(...), array_values(multiselect(
-                'These are blank in the file. Which ones should be blank on purpose?',
-                $plan->blank,
-                hint: "The rest won't be set.",
-            ))));
-        }
+        $make = fn () => ImportPlan::make($file, $environment->values(), $environment->name(), (bool) $this->input->getOption('overwrite'));
+        $plan = $make();
+        $blank = $this->blank($plan, $dryRun);
 
         if (! $dryRun) {
-            array_map($this->note(...), $plan->apply($environment));
+            // Look again now that nobody else can save, or this could replace a value that is newer than the plan.
+            [$plan, $notes] = $environment->alone(function () use ($make, $blank, $environment) {
+                $plan = $make()->keepBlank($blank);
+
+                return [$plan, $plan->apply($environment)];
+            });
+
+            array_map($this->note(...), $notes);
+        } else {
+            $plan = $plan->keepBlank($blank);
         }
 
         $this->report($plan, $environment->name(), $dryRun);
 
         return self::SUCCESS;
+    }
+
+    /** @return list<string> names that should be blank on purpose */
+    private function blank(ImportPlan $plan, bool $dryRun): array
+    {
+        if ($this->input->getOption('keep-blank')) {
+            return $plan->blank;
+        }
+
+        if ($plan->blank === [] || $dryRun || ! $this->interactive()) {
+            return [];
+        }
+
+        return array_map(strval(...), array_values(multiselect(
+            'These are blank in the file. Which ones should be blank on purpose?',
+            $plan->blank,
+            hint: "The rest won't be set.",
+        )));
     }
 
     private function report(ImportPlan $plan, string $environment, bool $dryRun): void

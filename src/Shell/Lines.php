@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace STS\Keep\Shell;
 
 use Closure;
+use Symfony\Component\Console\Exception\InvalidArgumentException;
+use Symfony\Component\Console\Input\StringInput;
 
 /** Reads the lines someone types, with editing, history and completion when the terminal has them. */
 final readonly class Lines
@@ -54,9 +56,16 @@ final readonly class Lines
      */
     public static function remembers(string $line): bool
     {
-        $words = preg_split('/\s+/', strtolower(str_replace(['"', "'", '\\'], '', $line)));
+        try {
+            // The words as Keep reads them, because "\x73et" also means set.
+            $read = (new StringInput($line))->getRawTokens();
+        } catch (InvalidArgumentException) {
+            return false;
+        }
 
-        return array_intersect(['set', 'se'], $words ?: []) === [];
+        $typed = preg_split('/\s+/', str_replace(['"', "'", '\\'], '', $line)) ?: [];
+
+        return array_intersect(['set', 'se'], array_map(strtolower(...), [...$read, ...$typed])) === [];
     }
 
     /** @return list<string> */

@@ -562,6 +562,10 @@ fieldset {
   border: 0;
 }
 
+.part + .problem {
+  margin-top: 1.25rem;
+}
+
 .part:not(:empty) {
   margin-top: 1.5rem;
   padding-top: 1.25rem;

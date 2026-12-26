@@ -34,6 +34,7 @@ final readonly class Actions
         return match ($action) {
             'overview' => $this->overview(),
             'open' => $this->open($fields),
+            'holders' => $this->holders($fields),
             'reveal' => $this->reveal($fields),
             'set' => $this->set($fields),
             'delete' => $this->delete($fields),
@@ -78,11 +79,13 @@ final readonly class Actions
     /** @return array<string, mixed> */
     private function open(Fields $fields): array
     {
+        $key = $fields->text('key');
         $environment = $this->environment($fields);
-        $history = $this->history($environment, $fields->text('key'));
+        $history = $this->history($environment, $key);
 
         return [
-            ...$this->standing($environment, $fields->text('key'), $history),
+            ...$this->standing($environment, $key, $history),
+            'plain' => $this->plain($key),
             'held' => $this->held($history),
             'delete_warning' => $environment->deleteWarning(),
             'versions' => array_map(fn (Version $version) => [
@@ -90,8 +93,19 @@ final readonly class Actions
                 'changed_at' => $version->changedAt?->format(DATE_ATOM),
                 'changed_by' => $version->changedBy,
                 'readable' => $version->value !== null,
+                'mark' => $this->versionMark($environment, $key, $version),
             ], $history),
         ];
+    }
+
+    /**
+     * What deleting a key everywhere would delete.
+     *
+     * @return array<string, mixed>
+     */
+    private function holders(Fields $fields): array
+    {
+        return ['was' => (object) $this->marks($fields->text('key'))];
     }
 
     /** @return array<string, mixed> */
@@ -137,7 +151,13 @@ final readonly class Actions
             throw new Refused(409, "Someone already added [{$key}]. Nothing was saved. Close this and choose the key in the table.", 'changed');
         }
 
+        // Adding a key never asks where the value is now, so it can't know this.
+        if ($rule !== null && $fields->text('was') === 'none' && $this->standing($environment, $key, $this->history($environment, $key))['state'] === 'locked') {
+            throw new Refused(409, "[{$environment->definition->parent}] is locked, so Keep can't tell whether [{$key}] has a value there. Nothing was saved.", 'locked');
+        }
+
         $this->ensureUnchanged($environment, $key, $fields);
+        $this->ensureStillHidden($key, $fields);
 
         $before = $this->keep->project()->keys();
         $note = $environment->set($key, $value, $rule === null ? null : $this->ruleFrom($key, $rule));
@@ -170,6 +190,14 @@ final readonly class Actions
 
         $this->confirmProtected($environment, $fields);
         $this->ensureUnchanged($environment, $key, $fields);
+        $this->ensureStillHidden($key, $fields);
+
+        // After a value is deleted, a store can use the same numbers again.
+        foreach ($this->history($environment, $key) as $earlier) {
+            if ($earlier->id === $version && ! hash_equals($this->versionMark($environment, $key, $earlier), $fields->text('mark'))) {
+                throw new Refused(409, "Version [{$version}] of [{$key}] is another value now. Nothing was restored. Close this and open it again.");
+            }
+        }
 
         $before = $this->keep->project()->keys();
         $note = $environment->restore($key, $version);
@@ -203,6 +231,18 @@ final readonly class Actions
 
         if ($fields->optionalText('confirm') !== $key) {
             throw new Refused(422, "Type {$key} to delete it everywhere.", 'confirm');
+        }
+
+        $was = $fields->group('was');
+        $changed = array_filter(
+            $this->marks($key),
+            // Nothing gets deleted where it's locked.
+            fn (string $mark, int|string $name) => $mark !== 'locked' && $mark !== ($was?->optionalText((string) $name) ?? 'none'),
+            ARRAY_FILTER_USE_BOTH,
+        );
+
+        if ($changed !== []) {
+            throw new Refused(409, "Someone changed [{$key}] in [".implode('], [', array_keys($changed)).'] while you had it open. Nothing was deleted.', 'changed');
         }
 
         $locked = $this->keep->deleteEverywhere($key);
@@ -239,6 +279,20 @@ final readonly class Actions
         }
     }
 
+    /** Stops a save where commands would show a value that the page still calls a secret. */
+    private function ensureStillHidden(string $key, Fields $fields): void
+    {
+        if ($this->plain($key) && ! $fields->flag('plain')) {
+            throw new Refused(409, "[{$key}] isn't a secret any more, so commands would show this value. Nothing was saved.", 'changed');
+        }
+    }
+
+    /** Whether commands show its value without being asked. */
+    private function plain(string $key): bool
+    {
+        return $this->keep->project()->keys()[$key]->plain ?? false;
+    }
+
     /** @return list<Version> newest first; empty if this environment has no value of its own */
     private function history(Environment $environment, string $key): array
     {
@@ -272,9 +326,7 @@ final readonly class Actions
     private function standing(Environment $environment, string $key, array $history): array
     {
         if ($this->held($history)) {
-            $value = $history[0]->value ?? $history[0]->id;
-
-            return ['state' => 'set', 'was' => hash_hmac('sha256', implode("\0", [$environment->name(), $key, $value]), $this->secret)];
+            return ['state' => 'set', 'was' => $this->mark($environment->name(), $key, $history[0]->value ?? $history[0]->id)];
         }
 
         if ($environment->parent === null) {
@@ -288,5 +340,32 @@ final readonly class Actions
         }
 
         return $shared['state'] === 'set' ? ['state' => 'inherited', 'was' => $shared['was']] : $shared;
+    }
+
+    /** @return array<array-key, string> a mark for the value each environment holds itself, by its name */
+    private function marks(string $key): array
+    {
+        $marks = [];
+
+        foreach ($this->keep->environments() as $environment) {
+            try {
+                $history = $this->history($environment, $key);
+                $marks[$environment->name()] = $this->held($history) ? $this->mark($environment->name(), $key, $history[0]->value ?? $history[0]->id) : 'none';
+            } catch (Locked|LoginExpired) {
+                $marks[$environment->name()] = 'locked';
+            }
+        }
+
+        return $marks;
+    }
+
+    private function versionMark(Environment $environment, string $key, Version $version): string
+    {
+        return $this->mark($environment->name(), $key, $version->id, $version->value ?? '');
+    }
+
+    private function mark(string ...$parts): string
+    {
+        return hash_hmac('sha256', implode("\0", $parts), $this->secret);
     }
 }

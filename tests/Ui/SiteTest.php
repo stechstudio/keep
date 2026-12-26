@@ -37,6 +37,16 @@ beforeEach(function () {
     };
 
     $this->was = fn (string $key, string $environment) => ($this->ask)('open', ['key' => $key, 'environment' => $environment])[1]['was'];
+
+    // What the page sends to restore a version, counted from the newest.
+    $this->marks = function (string $key, string $environment, int $version) {
+        $opened = ($this->ask)('open', ['key' => $key, 'environment' => $environment])[1];
+
+        return ['was' => $opened['was'], 'mark' => $opened['versions'][$version]['mark']];
+    };
+
+    // What the page sends to delete a key everywhere.
+    $this->everywhere = fn (string $key) => ['key' => $key, 'confirm' => $key, 'was' => ($this->ask)('holders', ['key' => $key])[1]['was']];
 });
 
 describe('who gets an answer', function () {
@@ -120,6 +130,19 @@ describe('who gets an answer', function () {
         ]])));
 
         expect(array_column(($this->ask)('overview')[1]['environments'], 'protected', 'name'))->toBe(['staging' => true, 'new' => false]);
+    });
+
+    it('stops when an environment moves that was added after the page was opened', function () {
+        $with = fn (array $settings) => file_put_contents($this->console->directory.'/keep.json', json_encode(projectData(['environments' => ['staging' => (object) [], 'new' => (object) $settings]])));
+        $with([]);
+        $was = ($this->was)('API_KEY', 'new');
+        $with(['region' => 'eu-west-1']);
+
+        [$status, $answer] = ($this->ask)('set', ['key' => 'API_KEY', 'environment' => 'new', 'value' => 'x', 'was' => $was]);
+
+        expect($status)->toBe(409)
+            ->and($answer['message'])->toContain('[new]', 'keep ui')
+            ->and(($this->store)('new')->read())->toBe([]);
     });
 
     it('only acts on a POST that sends JSON', function (string $method, string $type, string $body, int $status) {
@@ -264,6 +287,26 @@ describe('changing a value', function () {
             ->and($this->log)->toBe([]);
     });
 
+    it('does not save a value where commands would show it, unless the page knew that', function (string $action, array $data) {
+        ($this->store)('staging')->set('API_KEY', 'old');
+        ($this->store)('staging')->set('API_KEY', 'current');
+        $data += ['key' => 'API_KEY', 'environment' => 'staging'];
+        $opened = ($this->ask)('open', $data)[1];
+        $data += ['was' => $opened['was'], 'mark' => $opened['versions'][1]['mark']];
+        ($this->ask)('rule', ['key' => 'API_KEY', 'plain' => true, 'was' => ['plain' => false]]);
+
+        [$status, $answer] = ($this->ask)($action, $data + ['plain' => $opened['plain']]);
+
+        expect([$opened['plain'], $status, $answer['reason']])->toBe([false, 409, 'changed'])
+            ->and($answer['message'])->toContain('[API_KEY]', "isn't a secret")
+            ->and(($this->store)('staging')->read())->toBe(['API_KEY' => 'current'])
+            ->and(($this->ask)('open', $data)[1]['plain'])->toBeTrue()
+            ->and(($this->ask)($action, $data + ['plain' => true])[0])->toBe(200);
+    })->with([
+        ['set', ['value' => 'new']],
+        ['restore', ['version' => '1']],
+    ]);
+
     it('does not replace a value that is already there with a new key of the same name', function () {
         ($this->store)('staging')->set('API_KEY', 'theirs');
 
@@ -276,10 +319,10 @@ describe('changing a value', function () {
     it('stops when someone else changed the value in the meantime', function (string $action, array $data) {
         ($this->store)('staging')->set('API_KEY', 'old');
         ($this->store)('staging')->set('API_KEY', 'mine');
-        $was = ($this->was)('API_KEY', 'staging');
+        $marks = ($this->marks)('API_KEY', 'staging', 1);
         ($this->store)('staging')->set('API_KEY', 'theirs');
 
-        [$status, $answer] = ($this->ask)($action, $data + ['key' => 'API_KEY', 'environment' => 'staging', 'was' => $was]);
+        [$status, $answer] = ($this->ask)($action, $data + ['key' => 'API_KEY', 'environment' => 'staging', ...$marks]);
 
         expect([$status, $answer['reason']])->toBe([409, 'changed'])
             ->and($answer['message'])->not->toContain('theirs')
@@ -294,7 +337,7 @@ describe('changing a value', function () {
     it('lets nobody else in this project save between the check and the change', function (string $action, array $data) {
         ($this->store)('staging')->set('API_KEY', 'old');
         ($this->store)('staging')->set('API_KEY', 'mine');
-        $was = ($this->was)('API_KEY', 'staging');
+        $marks = ($this->marks)('API_KEY', 'staging', 1);
         $free = [];
         ($this->store)('staging')->onUse = function () use (&$free) {
             $folder = fopen($this->console->directory, 'r');
@@ -302,7 +345,7 @@ describe('changing a value', function () {
             fclose($folder);
         };
 
-        expect(($this->ask)($action, $data + ['key' => 'API_KEY', 'environment' => 'staging', 'was' => $was])[0])->toBe(200)
+        expect(($this->ask)($action, $data + ['key' => 'API_KEY', 'environment' => 'staging', ...$marks])[0])->toBe(200)
             ->and($free)->not->toBeEmpty()->not->toContain(true);
     })->with([
         ['set', ['value' => 'new']],
@@ -332,6 +375,18 @@ describe('changing a value', function () {
         ($this->store)('production')->locked = true;
 
         expect(($this->ask)('set', ['key' => 'NEW_ONE', 'environment' => 'production-us', 'value' => 'x', 'confirm' => 'production-us', 'was' => ($this->was)('NEW_ONE', 'production-us')])[0])->toBe(200);
+    });
+
+    it('asks before it adds a key when the shared environment is locked, because it cannot look there', function () {
+        ($this->store)('production')->locked = true;
+        $data = ['key' => 'NEW_ONE', 'environment' => 'production-us', 'value' => 'x', 'confirm' => 'production-us', 'rule' => ['plain' => false]];
+
+        [$status, $answer] = ($this->ask)('set', $data + ['was' => 'none']);
+
+        expect([$status, $answer['reason']])->toBe([409, 'locked'])
+            ->and($answer['message'])->toContain('[production]', '[NEW_ONE]')
+            ->and(($this->store)('production-us')->read())->toBe([])
+            ->and(($this->ask)('set', $data + ['was' => 'locked'])[0])->toBe(200);
     });
 
     it('stops when the shared value got locked in the meantime, instead of calling it deleted', function () {
@@ -364,14 +419,29 @@ describe('changing a value', function () {
         ($this->store)('staging')->set('API_KEY', 'first');
         ($this->store)('staging')->set('API_KEY', 'second');
 
-        expect(($this->ask)('restore', ['key' => 'API_KEY', 'environment' => 'staging', 'version' => '1', 'was' => ($this->was)('API_KEY', 'staging')])[0])->toBe(200)
+        expect(($this->ask)('restore', ['key' => 'API_KEY', 'environment' => 'staging', 'version' => '1', ...($this->marks)('API_KEY', 'staging', 1)])[0])->toBe(200)
             ->and(($this->store)('staging')->read())->toBe(['API_KEY' => 'first']);
+    });
+
+    it('does not restore another value that got the same version number', function () {
+        ($this->store)('staging')->set('API_KEY', 'first');
+        ($this->store)('staging')->set('API_KEY', 'second');
+        $marks = ($this->marks)('API_KEY', 'staging', 1);
+        ($this->store)('staging')->delete('API_KEY');
+        ($this->store)('staging')->set('API_KEY', 'another first');
+        ($this->store)('staging')->set('API_KEY', 'second');
+
+        [$status, $answer] = ($this->ask)('restore', ['key' => 'API_KEY', 'environment' => 'staging', 'version' => '1', ...$marks]);
+
+        expect([$status, $answer['reason']])->toBe([409, null])
+            ->and($answer['message'])->toContain('[1]', '[API_KEY]')
+            ->and(($this->store)('staging')->read())->toBe(['API_KEY' => 'second']);
     });
 
     it('needs the name of a protected environment', function (string $action, array $data, ?string $typed) {
         ($this->store)('production')->set('API_KEY', 'sk-first');
         ($this->store)('production')->set('API_KEY', 'sk-second');
-        $data += ['key' => 'API_KEY', 'environment' => 'production', 'was' => ($this->was)('API_KEY', 'production')];
+        $data += ['key' => 'API_KEY', 'environment' => 'production', ...($this->marks)('API_KEY', 'production', 1)];
 
         [$status, $answer] = ($this->ask)($action, $data + ($typed === null ? [] : ['confirm' => $typed]));
 
@@ -435,7 +505,7 @@ describe('a key everywhere', function () {
         [$status, $answer] = ($this->ask)('forget', ['key' => 'API_KEY', 'confirm' => 'production']);
         expect([$status, $answer['reason']])->toBe([422, 'confirm']);
 
-        [$status, $done] = ($this->ask)('forget', ['key' => 'API_KEY', 'confirm' => 'API_KEY']);
+        [$status, $done] = ($this->ask)('forget', ($this->everywhere)('API_KEY'));
 
         expect([$status, $done['locked']])->toBe([200, []])
             ->and(($this->store)('staging')->read() + ($this->store)('production')->read())->toBe([])
@@ -446,8 +516,45 @@ describe('a key everywhere', function () {
         ($this->store)('staging')->set('API_KEY', 'x');
         ($this->store)('production')->locked = true;
 
-        expect(($this->ask)('forget', ['key' => 'API_KEY', 'confirm' => 'API_KEY'])[1]['locked'])->toBe(['production'])
+        expect(($this->ask)('forget', ($this->everywhere)('API_KEY'))[1]['locked'])->toBe(['production'])
             ->and($this->console->project()->keys())->toHaveKey('API_KEY');
+    });
+
+    it('does not delete a value everywhere that someone saved in the meantime', function (?string $before) {
+        ($this->store)('staging')->set('API_KEY', 'x');
+        $before === null || ($this->store)('production')->set('API_KEY', $before);
+        $data = ($this->everywhere)('API_KEY');
+        ($this->store)('production')->set('API_KEY', 'theirs');
+
+        [$status, $answer] = ($this->ask)('forget', $data);
+
+        expect([$status, $answer['reason']])->toBe([409, 'changed'])
+            ->and($answer['message'])->toContain('[API_KEY]', '[production]')->not->toContain('theirs')->not->toContain('staging')
+            ->and(($this->store)('staging')->read() + ($this->store)('production')->read())->toBe(['API_KEY' => 'x'])
+            ->and(($this->store)('production')->read())->toBe(['API_KEY' => 'theirs'])
+            ->and(($this->ask)('forget', ($this->everywhere)('API_KEY'))[0])->toBe(200);
+    })->with(['a replaced value' => ['old'], 'a new value' => [null]]);
+
+    it('still deletes the rest when an environment got locked in the meantime', function () {
+        ($this->store)('staging')->set('API_KEY', 'x');
+        ($this->store)('production')->set('API_KEY', 'x');
+        $data = ($this->everywhere)('API_KEY');
+        ($this->store)('production')->locked = true;
+
+        [$status, $done] = ($this->ask)('forget', $data);
+
+        expect([$status, $done['locked'] ?? null])->toBe([200, ['production']])
+            ->and(($this->store)('staging')->read())->toBe([]);
+    });
+
+    it('does not delete a value everywhere that nobody could see before', function () {
+        ($this->store)('production')->set('API_KEY', 'x');
+        ($this->store)('production')->locked = true;
+        $data = ($this->everywhere)('API_KEY');
+        ($this->store)('production')->locked = false;
+
+        expect(($this->ask)('forget', $data)[0])->toBe(409)
+            ->and(($this->store)('production')->read())->toBe(['API_KEY' => 'x']);
     });
 });
 

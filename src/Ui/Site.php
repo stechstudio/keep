@@ -13,7 +13,7 @@ use STS\Keep\Project;
 use Throwable;
 
 /** Decides who gets an answer. The page itself is open, because it holds no secrets. */
-final readonly class Site
+final class Site
 {
     private const FILES = [
         '/' => ['index.html', 'text/html; charset=utf-8'],
@@ -25,22 +25,26 @@ final readonly class Site
     ];
 
     /** The one this page was opened for. */
-    private Project $project;
+    private readonly Project $project;
+
+    /** @var array<array-key, list<string|null>> where each environment was when this first saw it */
+    private array $places = [];
 
     /** Signs the marks. The page never gets it, or it could use a mark to test guesses at a value. */
-    private string $secret;
+    private readonly string $secret;
 
     /**
      * @param  string  $address  the only host it answers to
      * @param  Closure(string): void  $log  tells the person at the terminal what happened
      */
     public function __construct(
-        private Keep $keep,
-        #[\SensitiveParameter] private string $token,
-        private string $address,
-        private Closure $log,
+        private readonly Keep $keep,
+        #[\SensitiveParameter] private readonly string $token,
+        private readonly string $address,
+        private readonly Closure $log,
     ) {
         $this->project = $keep->project();
+        $this->places = array_map($this->place(...), $this->project->environments());
         $this->secret = random_bytes(32);
     }
 
@@ -112,8 +116,10 @@ final readonly class Site
             throw new Refused(409, 'keep.json is for another project now. Stop keep ui and start it again.');
         }
 
-        foreach (array_intersect_key($now->environments(), $this->project->environments()) as $name => $environment) {
-            if ($this->place($environment) !== $this->place($this->project->environments()[$name])) {
+        foreach ($now->environments() as $name => $environment) {
+            $this->places[$name] ??= $this->place($environment);
+
+            if ($this->place($environment) !== $this->places[$name]) {
                 throw new Refused(409, "[{$name}] has another region, account or parent in keep.json now. Stop keep ui and start it again.");
             }
         }

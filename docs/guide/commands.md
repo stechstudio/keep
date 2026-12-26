@@ -29,8 +29,8 @@ Every command exits with an error code when it fails. Messages go to standard er
 | Command | What it does |
 |---|---|
 | `set KEY --env=local` | Set a value. Keep asks for it, or you can pipe it in. |
-| `get KEY --env=local` | Show one value. It's hidden unless you add `--reveal`. |
-| `show --env=local` | Show every key and where its value comes from. Add `--reveal` to see values. |
+| `get KEY --env=local` | Show one value. A secret is hidden unless you add `--reveal`. |
+| `show --env=local` | Show every key and where its value comes from. Add `--reveal` to see secrets. |
 | `delete KEY --env=local` | Delete a value. The app still expects the key. |
 | `delete KEY --everywhere` | Delete the key from every environment and from `keep.json` |
 | `copy KEY --from=local --to=staging` | Copy a value |
@@ -82,4 +82,4 @@ Keep lists any value that differs from yours. To accept the shared one, add `--t
 
 ## Use Keep from scripts
 
-`status`, `show`, `diff`, `history` and `doctor` accept `--json`. `show` and `history` hide values there too, unless you add `--reveal`.
+`status`, `show`, `diff`, `history` and `doctor` accept `--json`. `show` and `history` hide secrets there too, unless you add `--reveal`. Values that `keep.json` marks as `plain` are always shown.

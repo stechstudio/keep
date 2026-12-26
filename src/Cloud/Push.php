@@ -84,7 +84,7 @@ final readonly class Push
     /** Sends the changes and reads everything back to check it. Only then does it remove anything. */
     public function apply(bool $prune): void
     {
-        $this->client->set($this->target, $this->added + $this->changed);
+        $this->client->set($this->target, $this->shrinkingFirst());
         $this->ensureStored(array_intersect_key($this->current, array_flip($this->extra)));
 
         if (! $prune || $this->extra === []) {
@@ -97,6 +97,21 @@ final readonly class Push
         if ($left !== []) {
             throw new CloudFailed('Laravel Cloud still has: '.implode(', ', $left).'. Everything else was sent. Remove these in Laravel Cloud.');
         }
+    }
+
+    /**
+     * Cloud takes a limited number at once. In this order, it never needs more room halfway than before or after.
+     *
+     * @return array<string, string> what to send, starting with what frees the most room
+     */
+    private function shrinkingFirst(): array
+    {
+        $send = $this->added + $this->changed;
+        $grows = fn (string $key) => $this->bytes([$key => $send[$key]]) - $this->bytes(array_intersect_key($this->current, [$key => true]));
+
+        uksort($send, fn (int|string $a, int|string $b) => $grows((string) $a) <=> $grows((string) $b));
+
+        return $send;
     }
 
     /**

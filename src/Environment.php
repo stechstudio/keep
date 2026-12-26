@@ -142,7 +142,12 @@ final class Environment
     /** Lists keys in keep.json without giving them a value. */
     public function register(string ...$keys): void
     {
-        $this->project->addKeys(...array_map(fn (string $key) => new KeyRule($key), $keys));
+        $rules = array_map(fn (string $key) => new KeyRule($key), $keys);
+
+        $this->alone(function () use ($rules) {
+            $this->project->ensureStillHidden(...$rules);
+            $this->project->addKeys(...$rules);
+        });
     }
 
     /**
@@ -167,6 +172,7 @@ final class Environment
         $this->ensureStorable($key, $value);
 
         return $this->alone(function () use ($key, $value, $rule) {
+            $this->project->ensureStillHidden($rule);
             $note = $this->store()->set($key, $value);
             $this->project->addKeys($rule);
 
@@ -305,7 +311,7 @@ final class Environment
      * @param  Closure(): T  $change
      * @return T
      */
-    private function alone(Closure $change): mixed
+    public function alone(Closure $change): mixed
     {
         return Lock::on($this->project->directory, $change);
     }

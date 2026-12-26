@@ -240,6 +240,21 @@ describe('import', function () {
             ->and(($this->store)('local')->history('A'))->toHaveCount(1);
     });
 
+    it('keeps a value that someone saves while it is running', function () {
+        $store = ($this->store)('local');
+        $uses = 0;
+        $store->onUse = function () use ($store, &$uses) {
+            if (++$uses === 2) {
+                $store->onUse = null;
+                $store->set('B', 'theirs');
+            }
+        };
+
+        expect(($this->import)('--env=local'))->toBe(0)
+            ->and($store->read())->toBe(['A' => 'shared', 'B' => 'theirs', 'C' => 'two words'])
+            ->and($this->console->err)->toContain('another value is set (use --overwrite): B.');
+    });
+
     it('sets blanks only on request', function () {
         expect(($this->import)('--env=local --keep-blank'))->toBe(0)
             ->and(($this->store)('local')->read()['EMPTY'])->toBe('');

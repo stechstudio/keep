@@ -3,7 +3,9 @@
 use STS\Keep\Exceptions\KeyNotFound;
 use STS\Keep\Exceptions\Locked;
 use STS\Keep\Exceptions\UnwritableValue;
+use STS\Keep\ImportPlan;
 use STS\Keep\Keep;
+use STS\Keep\KeyRule;
 use STS\Keep\Tests\Support\FakeCloud;
 use STS\Keep\Tests\Support\MemoryStore;
 use STS\Keep\Tests\Support\MemoryStores;
@@ -78,6 +80,18 @@ it('does not add a name when the store refuses the value', function () {
     expect(fn () => $this->keep->environment('local')->set('NEW_KEY', 'x'))->toThrow(Locked::class)
         ->and($this->keep->project()->keys())->not->toHaveKey('NEW_KEY');
 });
+
+it('does not store a secret when keep.json started to say that commands may show it', function (string $key, Closure $save) {
+    $local = $this->keep->environment('local');
+    $this->keep->project();
+    (new Keep($this->directory, $this->stores, FakeCloud::unreachable()))->project()->changeKey(new KeyRule($key, plain: true));
+
+    expect(fn () => $save($local, $key))->toThrow(UnwritableValue::class, "[{$key}] isn't a secret any more")
+        ->and($this->stores->store('local')->names())->toBe([]);
+})->with(['a listed key' => 'A', 'a new key' => 'NEW'])->with([
+    'set' => [fn ($local, $key) => $local->set($key, 'hunter2')],
+    'import' => [fn ($local, $key) => ImportPlan::make([$key => 'hunter2'], [], 'local', false)->apply($local)],
+]);
 
 it('waits for its turn before it changes a value', function (string $change, string ...$with) {
     $store = $this->stores->store('local');

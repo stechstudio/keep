@@ -10,6 +10,7 @@ use stdClass;
 use STS\Keep\Cloud\Link;
 use STS\Keep\Cloud\Reference;
 use STS\Keep\Exceptions\InvalidProject;
+use STS\Keep\Exceptions\UnwritableValue;
 
 /** The project's keep.json. */
 final class Project
@@ -90,6 +91,23 @@ final class Project
                 $latest->data->keys->{$rule->name} ??= (object) $rule->toArray();
             }
         });
+    }
+
+    /**
+     * Refuses if someone turned one of these into a key that commands may show, after this was read.
+     * A value that was typed as a secret must not end up there.
+     *
+     * @param  KeyRule  ...$rules  settings for the keys that weren't listed yet
+     */
+    public function ensureStillHidden(KeyRule ...$rules): void
+    {
+        $latest = self::find($this->directory)->keys;
+
+        foreach ($rules as $rule) {
+            if (($latest[$rule->name]->plain ?? false) && ! ($this->keys[$rule->name] ?? $rule)->plain) {
+                throw new UnwritableValue("[{$rule->name}] isn't a secret any more, because someone just changed keep.json. Commands would show its value. Nothing was saved. If that's right, run this again.");
+            }
+        }
     }
 
     /** Gives a key new settings, for every environment. */

@@ -158,4 +158,7 @@ it('keeps a value out of the history when someone types it after the key', funct
     ['--env staging set DB_HOST hunter2', false],
     ['s"e"t DB_HOST hunter2', false],
     ['SET DB_HOST hunter2', false],
+    ['"\x73et" DB_HOST hunter2', false],
+    ['"se\164" DB_HOST hunter2', false],
+    'a quote in the wrong place' => ['"set DB_HOST hunter2"', false],
 ]);

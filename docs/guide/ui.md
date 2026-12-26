@@ -20,7 +20,7 @@ To set a value in a protected environment, or even to see it, type the environme
 - The address holds a random token, and Keep refuses to do anything without it. **Don't share the address**, because it works with your logins until you stop Keep.
 - The page loads nothing from the internet and saves no values in the browser.
 
-If someone else changes a value while you have it open, Keep saves nothing. It shows you their value and lets you choose. AWS can't check and save in one step, so if two people save within the same moment from different computers or copies of the project, the later one wins. On Windows, that can also happen between two terminals. The [history](./commands.md) keeps both.
+If someone else changes a value while you have it open, Keep saves nothing. It shows you their value and lets you choose. The same goes if the key stopped being a secret, because commands would then show what you save. AWS can't check and save in one step, so if two people save within the same moment from different computers or copies of the project, the later one wins. On Windows, that can also happen between two terminals. The [history](./commands.md) keeps both.
 
 The page can do what you can do in the terminal, and no more. If you can't open production there, you can't open it here.
 

@@ -45,7 +45,7 @@ it('restores a value from a commit', function () {
     ($this->save)('second', ($this->open)()['was']);
     $open = ($this->open)();
 
-    expect(($this->ask)('restore', ['version' => $open['versions'][1]['id'], 'was' => $open['was']])[0])->toBe(200)
+    expect(($this->ask)('restore', ['version' => $open['versions'][1]['id'], 'mark' => $open['versions'][1]['mark'], 'was' => $open['was']])[0])->toBe(200)
         ->and(($this->ask)('reveal')[1]['value'])->toBe('first');
 });
 
@@ -58,6 +58,6 @@ it('notices that a committed value was deleted, and can still bring it back', fu
 
     expect(($this->save)('second', $was))->toBe(409)
         ->and($open['was'])->toBe('none')
-        ->and(($this->ask)('restore', ['version' => $open['versions'][0]['id'], 'was' => 'none'])[0])->toBe(200)
+        ->and(($this->ask)('restore', ['version' => $open['versions'][0]['id'], 'mark' => $open['versions'][0]['mark'], 'was' => 'none'])[0])->toBe(200)
         ->and(($this->ask)('reveal')[1]['value'])->toBe('first');
 });

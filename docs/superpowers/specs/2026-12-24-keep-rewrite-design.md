@@ -294,6 +294,7 @@ php artisan config:cache
 - **The UI opens the browser itself only on macOS**, through a private file, so that its token never appears in a list of running programs. Elsewhere it prints the address.
 - **The UI proves who it is before the page sends anything.** After Keep stops, another program can get the same port.
 - **The UI saves nothing if someone else changed the value first.** It shows their value and asks. AWS has no conditional write, so two people on different computers can still collide within the same moment.
+- **A value typed as a secret isn't saved if the key stopped being one meanwhile**, because commands would then show it. The UI asks; `set` and `import` stop.
 - **Laravel Cloud IDs have their own settings**, `app_id` and `environment_id`. Anyone can choose a slug that looks like an ID, so Keep never takes one for the other.
 - **`export` and `run` don't ask in a protected environment**, because deploys use them.
 - **Not tested yet:** real AWS permissions, the four Laravel Cloud questions above, and a real server.
